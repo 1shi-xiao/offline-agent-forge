@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "targets": [
+    {
+      "id": "win7-x64",
+      "name": "Windows 7",
+      "detail": "SP1 · x86_64",
+      "family": "Windows",
+      "enabled": true,
+      "runtime": "CPython 3.7.9",
+      "note": "已有分项实机验证；新构建仍需在目标电脑验收。"
+    },
+    {
+      "id": "kylin-v10-x64",
+      "name": "银河麒麟 V10",
+      "detail": "SP1 2503 · x86_64",
+      "family": "Linux",
+      "enabled": true,
+      "runtime": "CPython 3.11.17",
+      "note": "需满足麒麟执行授权及用户命名空间要求；新包未自动获准执行。"
+    },
+    {
+      "id": "win10-x64",
+      "name": "Windows 10",
+      "detail": "x86_64 · 待添加专用配方",
+      "family": "Windows",
+      "enabled": false,
+      "runtime": "待配置",
+      "note": "尚未注册专用配方，不用其他系统的结果代替验收。"
+    },
+    {
+      "id": "ubuntu-x64",
+      "name": "Ubuntu",
+      "detail": "版本待确定 · x86_64",
+      "family": "Linux",
+      "enabled": false,
+      "runtime": "待配置",
+      "note": "需先确定发行版、系统库与配方。"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "office-common",
+      "name": "日常办公合集",
+      "subtitle": "一套环境，处理常用办公文件",
+      "formats": [
+        "DOCX",
+        "XLSX",
+        "PPTX",
+        "PDF",
+        "PNG / JPEG",
+        "CSV / TXT / JSON"
+      ],
+      "description": "文档、表格、演示、PDF 与基础图片处理。",
+      "targets": [
+        "win7-x64",
+        "kylin-v10-x64"
+      ],
+      "recommended": true,
+      "limits": "不包含旧 DOC/XLS/PPT、宏、OCR、公式计算引擎或 Office/WPS 窗口自动化。"
+    },
+    {
+      "id": "word-basic",
+      "name": "Word 文档基础包",
+      "subtitle": "较小的文档开发配方",
+      "formats": [
+        "DOCX",
+        "CSV / TXT / JSON"
+      ],
+      "description": "读取和生成 DOCX，处理段落、表格与文档内容。",
+      "targets": [
+        "win7-x64"
+      ],
+      "recommended": false,
+      "limits": "开发配方，仅包含基础文档依赖；不包含完整 Excel/PPT/PDF 环境。麒麟独立 Word 配方尚未准备。"
+    }
+  ]
+}

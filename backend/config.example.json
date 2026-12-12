@@ -1,0 +1,20 @@
+{
+  "allow_code_execution": false,
+  "model": {
+    "base_url": "http://127.0.0.1:8000/v1",
+    "id": "REPLACE_WITH_DEPLOYED_MODEL_ID",
+    "api_key_env": "INNER_MODEL_API_KEY",
+    "timeout": 15
+  },
+  "python": {
+    "runtime_id": "explicit-local-runtime",
+    "executable": "../runtime-python/python.exe",
+    "modules": [
+      "docx"
+    ]
+  },
+  "limits": {
+    "tool_timeout": 20,
+    "output_limit": 32768
+  }
+}

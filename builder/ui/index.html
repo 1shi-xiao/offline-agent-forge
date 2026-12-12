@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>离线打包工具台 · Inner Harness</title><link rel="stylesheet" href="/styles.css"><script src="/app.js" defer></script></head>
+<body>
+<a class="skip" href="#main">跳到构建配置</a>
+<aside class="rail">
+  <a class="brand" href="#main" aria-label="Inner Harness 构建台"><span class="brand-mark" aria-hidden="true">//</span><span>Inner Harness<small>离线打包工具台</small></span></a>
+  <nav aria-label="构建导航"><a class="nav-link active" href="#main"><span aria-hidden="true">＋</span>创建构建</a><a class="nav-link" href="#run-panel"><span aria-hidden="true">↓</span>本次产物</a></nav>
+  <div class="rail-guide"><span class="eyebrow">交付流程</span><p>在构建机准备</p><span class="flow-line" aria-hidden="true">↓</span><p>复制到内网电脑</p><span class="flow-line" aria-hidden="true">↓</span><p>按目标场景验收</p></div>
+  <div class="rail-foot"><span class="local-dot"></span>仅本机访问<p>使用本地冻结素材构建<br>无需配置模型或 API Key</p></div>
+</aside>
+<div class="workspace">
+  <header class="topbar"><span>工作区 <span class="slash">/</span> <strong>离线打包工具台</strong></span><div class="header-actions"><button id="refresh" class="button quiet" type="button">刷新素材</button><button id="exit" class="button quiet" type="button">退出构建台</button></div></header>
+  <main id="main" tabindex="-1">
+    <div id="auth-note" class="alert" hidden>此页面需要本机构建会话。请双击“启动离线包构建台”重新打开。</div>
+    <div class="intro"><span class="eyebrow">构建与交付</span><h1>为目标电脑，准备一份离线包。</h1><p>选择系统和办公场景。运行时、依赖与校验清单会一起交付。</p></div>
+    <div id="page-error" class="alert" role="alert" hidden></div>
+    <div class="build-layout">
+      <div class="choices">
+        <section class="choice-section" aria-labelledby="target-heading"><div class="section-title"><span class="step">1</span><div><h2 id="target-heading">目标平台</h2><p>精确到系统版本和处理器架构。</p></div></div><div id="targets" class="platform-grid" role="radiogroup" aria-labelledby="target-heading"></div></section>
+        <section class="choice-section" aria-labelledby="scene-heading"><div class="section-title"><span class="step">2</span><div><h2 id="scene-heading">目标场景</h2><p>场景决定带入哪些办公能力与依赖。</p></div></div><div id="scenes" class="scene-list" role="radiogroup" aria-labelledby="scene-heading"></div></section>
+        <section class="choice-section format-section" aria-labelledby="format-heading"><div class="section-title"><span class="step">3</span><div><h2 id="format-heading">交付格式</h2><p>安装包会同时附带便携包。</p></div></div><label class="sr-only" for="format">交付格式</label><select id="format"></select><p id="format-note" class="muted small"></p></section>
+      </div>
+      <aside class="composition" aria-labelledby="plan-heading"><div class="paper-top"><span class="eyebrow">本次交付方案</span><span id="recipe-state" class="badge">读取素材中</span></div><h2 id="plan-heading">选择目标环境</h2><p id="plan-subtitle" class="muted"></p><dl class="spec-list"><div><dt>办公场景</dt><dd id="plan-scene">—</dd></div><div><dt>运行环境</dt><dd id="plan-runtime">—</dd></div><div><dt>交付文件</dt><dd id="plan-format">—</dd></div></dl>
+        <div class="assembly"><h3>包内组成</h3><div class="assembly-row"><span class="assembly-dot"></span><span>Agent 核心与本机工作台</span><span class="included">带入</span></div><div class="assembly-row"><span class="assembly-dot"></span><span>目标系统的执行与写入限制</span><span class="included">带入</span></div><div class="assembly-row"><span class="assembly-dot"></span><span id="dependency-count">场景依赖</span><span class="included">锁定版本</span></div></div>
+        <details id="dependency-details"><summary id="dependency-summary">查看依赖版本</summary><ul id="dependencies" class="dependency-list"></ul></details>
+        <p id="scene-limits" class="plan-limits"></p><p id="input-note" class="small muted"></p>
+        <div class="qualification"><strong>构建完成 ≠ 目标机验收通过</strong><p id="qualification-note">每个新包仍需在实际目标电脑上测试。</p></div>
+        <button id="build" class="button primary build-button" type="button" disabled>开始构建</button><p class="footnote">只显示当前构建；退出后不留存状态。<br>软件包保留在输出目录，不覆盖已有文件。</p>
+      </aside>
+    </div>
+    <section id="run-panel" class="run-panel" aria-labelledby="run-title" hidden><div class="run-heading"><div><span id="run-id" class="eyebrow mono"></span><h2 id="run-title">本次构建</h2></div><span id="run-state" class="badge"></span></div><p id="run-selection" class="muted"></p><div id="run-progress" class="progress-note" aria-live="polite"></div><ol id="run-events" class="run-events"></ol><p id="run-error" class="alert" role="alert" hidden></p><div id="artifacts" class="artifact-list"></div></section>
+    <footer class="page-footer">离线包不包含模型权重、账号或商业字体。当前是本地构建工具，对外发布前仍需依赖许可审查。</footer>
+  </main>
+</div>
+<div id="toast" class="toast" role="status" hidden></div>
+</body></html>

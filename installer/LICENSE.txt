@@ -1,0 +1,16 @@
+Inner Harness local offline workstation prototype
+
+This installer is a local delivery prototype, without a publisher signature.
+It installs for the current user and preserves application configuration,
+conversation history and results in LOCALAPPDATA\InnerHarness\data.
+
+Bundled CPython, Python packages, UCRT and backend files retain their original
+license and notice files within the installed payload. This notice does not
+replace their terms or grant additional redistribution rights. UCRT public
+redistribution review remains pending; this build is for local delivery only.
+
+The legacy CPython 3.7 runtime is end of life. Windows 7 SP1 x64 compatibility
+must be validated on the exact workstation; Office rendering is unverified.
+
+Uninstall removes only installer-owned files and shortcuts. Unknown files and
+user data remain. Exit the workbench before upgrading or uninstalling.

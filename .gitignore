@@ -1,0 +1,31 @@
+node_modules/
+research/upstream/
+research/cache/
+research/.local/
+research/results/raw/
+artifacts/
+.superpowers/
+.worktrees/
+__pycache__/
+*.pyc
+.env
+*.local.json
+references/deepseek-harness/
+references/deepseek-harness-source/
+
+# Local experiments and execution state are never public source.
+research/
+.private/
+data/
+sessions/
+.env.*
+*.key
+*.pfx
+*.p12
+*.vdi
+*.vmdk
+*.vhd
+*.vhdx
+*.iso
+虚拟机传文件/
+inner harness.zip

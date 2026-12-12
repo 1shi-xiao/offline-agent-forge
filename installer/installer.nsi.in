@@ -1,0 +1,265 @@
+Unicode true
+RequestExecutionLevel user
+ManifestSupportedOS Win7 Win8 Win8.1 Win10
+Name "Inner Harness"
+OutFile "@OUTPUT@"
+InstallDir "$LOCALAPPDATA\Programs\InnerHarness"
+SetCompressor /SOLID lzma
+ShowInstDetails show
+ShowUninstDetails show
+!include "MUI2.nsh"
+!include "LogicLib.nsh"
+!define PRODUCT_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\InnerHarness"
+!define OWNER_TEXT "InnerHarness|current-user|v1$\r$\n"
+Var LockHandle
+Var DeleteFailed
+Var HadValidOwner
+Var ClaimComplete
+Var RestoreRegistration
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_LICENSE "@LICENSE@"
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_UNPAGE_FINISH
+!insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "SimpChinese"
+
+; Shared with app/desktop.py. Zero sharing refuses launches, active services,
+; upgrades and uninstallers racing any installation mutation.
+!macro GUARD_FUNCTIONS PREFIX
+Function ${PREFIX}AcquireMutationLock
+  SetShellVarContext current
+  CreateDirectory "$LOCALAPPDATA\InnerHarness"
+  System::Call 'kernel32::CreateFileW(w "$LOCALAPPDATA\InnerHarness\.installation.lock", i 0xC0000000, i 0, p 0, i 4, i 0x80, p 0) p .r0'
+  StrCpy $LockHandle $0
+  IntCmp $LockHandle -1 guard_failed guard_ok guard_ok
+  guard_failed:
+    StrCpy $LockHandle 0
+    IfSilent +2
+      MessageBox MB_ICONSTOP|MB_OK "Inner Harness is running or another installation is in progress. Use Exit in the workbench, wait for it to stop, then retry."
+    SetErrorLevel 20
+    Quit
+  guard_ok:
+FunctionEnd
+
+Function ${PREFIX}ReleaseMutationLock
+  ${If} $LockHandle != 0
+    ${AndIf} $LockHandle != ""
+    System::Call 'kernel32::CloseHandle(p $LockHandle)'
+    StrCpy $LockHandle 0
+  ${EndIf}
+FunctionEnd
+
+Function ${PREFIX}CheckOwner
+  ; Empty directories are safe. Any occupied directory needs our exact marker.
+  StrCpy $HadValidOwner 0
+  ClearErrors
+  FindFirst $0 $1 "$INSTDIR\*"
+  IfErrors owner_ok
+  owner_scan:
+    StrCmp $1 "" owner_empty
+    StrCmp $1 "." owner_next
+    StrCmp $1 ".." owner_next owner_occupied
+  owner_next:
+    FindNext $0 $1
+    IfErrors owner_empty owner_scan
+  owner_empty:
+    FindClose $0
+    Goto owner_ok
+  owner_occupied:
+    FindClose $0
+  IfFileExists "$INSTDIR\data\installed-product.ini" 0 owner_refused
+  ClearErrors
+  FileOpen $0 "$INSTDIR\data\installed-product.ini" r
+  IfErrors owner_refused
+  FileRead $0 $1
+  FileClose $0
+  StrCmp $1 "${OWNER_TEXT}" owner_valid owner_refused
+  owner_refused:
+    IfSilent +2
+      MessageBox MB_ICONSTOP|MB_OK "The selected directory contains files and is not an owned Inner Harness installation. Choose an empty directory."
+    Call ${PREFIX}ReleaseMutationLock
+    SetErrorLevel 21
+    Quit
+  owner_valid:
+    StrCpy $HadValidOwner 1
+  owner_ok:
+FunctionEnd
+!macroend
+
+!insertmacro GUARD_FUNCTIONS ""
+!insertmacro GUARD_FUNCTIONS "un."
+
+Function .onInit
+  SetShellVarContext current
+  StrCpy $LockHandle 0
+FunctionEnd
+Function .onGUIEnd
+  Call ReleaseMutationLock
+FunctionEnd
+Function .onInstFailed
+  Call ReleaseMutationLock
+  SetErrorLevel 22
+FunctionEnd
+Function un.onInit
+  SetShellVarContext current
+  StrCpy $LockHandle 0
+  ; The uninstaller executable lives in INSTDIR\data for verifier compatibility.
+  ; NSIS initializes INSTDIR to the original uninstaller directory even when
+  ; the running uninstaller is its temporary copy. Do not infer from EXEDIR.
+  GetFullPathName $INSTDIR "$INSTDIR\.."
+  Call un.AcquireMutationLock
+  Call un.CheckOwner
+FunctionEnd
+Function un.onGUIEnd
+  Call un.ReleaseMutationLock
+FunctionEnd
+Function un.onUninstFailed
+  Call un.ReleaseMutationLock
+  SetErrorLevel 22
+FunctionEnd
+
+Function un.RestoreRegistration
+  ${If} $RestoreRegistration == 1
+    ; Best effort after a later maintenance error (or partial registry denial).
+    ; A changed ACL can prevent restoring values; failure still returns 22.
+    ClearErrors
+    WriteRegStr HKCU "${PRODUCT_KEY}" "DisplayName" "Inner Harness"
+    WriteRegStr HKCU "${PRODUCT_KEY}" "DisplayVersion" "0.1.0"
+    WriteRegStr HKCU "${PRODUCT_KEY}" "Publisher" "Inner Harness local prototype"
+    WriteRegStr HKCU "${PRODUCT_KEY}" "InstallLocation" "$INSTDIR"
+    WriteRegStr HKCU "${PRODUCT_KEY}" "DisplayIcon" "$INSTDIR\runtime-python\pythonw.exe,0"
+    WriteRegStr HKCU "${PRODUCT_KEY}" "UninstallString" '$\"$INSTDIR\data\Uninstall.exe$\"'
+    WriteRegStr HKCU "${PRODUCT_KEY}" "QuietUninstallString" '$\"$INSTDIR\data\Uninstall.exe$\" /S'
+    WriteRegDWORD HKCU "${PRODUCT_KEY}" "NoModify" 1
+    WriteRegDWORD HKCU "${PRODUCT_KEY}" "NoRepair" 1
+  ${EndIf}
+FunctionEnd
+
+Section "Inner Harness" Install
+  Call AcquireMutationLock
+  Call CheckOwner
+  StrCpy $ClaimComplete 0
+  ClearErrors
+  ; Claim the previously empty/owned directory before extraction. A failed
+  ; first File operation leaves a marker and uninstaller for safe retry.
+  SetOutPath "$INSTDIR\data"
+  IfErrors install_failed
+  ${If} $HadValidOwner == 0
+    FileOpen $0 "$INSTDIR\data\installed-product.ini.prepare" w
+    IfErrors install_failed
+    FileWrite $0 "${OWNER_TEXT}"
+    IfErrors install_failed_close_marker
+    FileClose $0
+    IfErrors install_failed
+    Rename "$INSTDIR\data\installed-product.ini.prepare" "$INSTDIR\data\installed-product.ini"
+    IfErrors install_failed
+  ${EndIf}
+  StrCpy $ClaimComplete 1
+  WriteUninstaller "$INSTDIR\data\Uninstall.exe"
+  IfErrors install_failed
+@INSTALL_FILES@
+  IfErrors install_failed
+  SetOutPath "$INSTDIR"
+  CreateDirectory "$SMPROGRAMS\Inner Harness"
+  CreateShortCut "$DESKTOP\Inner Harness.lnk" "$INSTDIR\runtime-python\pythonw.exe" '-I -B -X utf8 "$INSTDIR\app\desktop.py"' "$INSTDIR\runtime-python\pythonw.exe" 0 SW_SHOWNORMAL "" "Inner Harness workbench"
+  CreateShortCut "$SMPROGRAMS\Inner Harness\Inner Harness.lnk" "$INSTDIR\runtime-python\pythonw.exe" '-I -B -X utf8 "$INSTDIR\app\desktop.py"' "$INSTDIR\runtime-python\pythonw.exe" 0 SW_SHOWNORMAL "" "Inner Harness workbench"
+  WriteRegStr HKCU "${PRODUCT_KEY}" "DisplayName" "Inner Harness"
+  WriteRegStr HKCU "${PRODUCT_KEY}" "DisplayVersion" "0.1.0"
+  WriteRegStr HKCU "${PRODUCT_KEY}" "Publisher" "Inner Harness local prototype"
+  WriteRegStr HKCU "${PRODUCT_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${PRODUCT_KEY}" "DisplayIcon" "$INSTDIR\runtime-python\pythonw.exe,0"
+  WriteRegStr HKCU "${PRODUCT_KEY}" "UninstallString" '$\"$INSTDIR\data\Uninstall.exe$\"'
+  WriteRegStr HKCU "${PRODUCT_KEY}" "QuietUninstallString" '$\"$INSTDIR\data\Uninstall.exe$\" /S'
+  WriteRegDWORD HKCU "${PRODUCT_KEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${PRODUCT_KEY}" "NoRepair" 1
+  IfErrors install_failed
+  Call ReleaseMutationLock
+  SetErrorLevel 0
+  Goto install_done
+  install_failed_close_marker:
+    FileClose $0
+  install_failed:
+    ${If} $HadValidOwner == 0
+      ${AndIf} $ClaimComplete == 0
+      ; Only preparation paths from this previously empty target are owned.
+      Delete "$INSTDIR\data\installed-product.ini.prepare"
+      Delete "$INSTDIR\data\installed-product.ini"
+      SetOutPath "$TEMP"
+      RMDir "$INSTDIR\data"
+      RMDir "$INSTDIR"
+    ${EndIf}
+    IfSilent +2
+      MessageBox MB_ICONSTOP|MB_OK "Inner Harness installation could not write all files or shortcuts. Check the directory permissions and retry."
+    Call ReleaseMutationLock
+    SetErrorLevel 22
+    Abort
+  install_done:
+SectionEnd
+
+Section "Uninstall"
+  ; Guard was acquired before confirmation and stays held through all mutations.
+  StrCpy $DeleteFailed 0
+  StrCpy $RestoreRegistration 0
+@DELETE_FILES@
+  ${If} $DeleteFailed != 0
+    Goto uninstall_failed
+  ${EndIf}
+  ; Keep all retry metadata and shortcuts until owned payload deletion succeeds.
+  ReadRegStr $0 HKCU "${PRODUCT_KEY}" "InstallLocation"
+  StrCmp $0 $INSTDIR 0 skip_registration
+    IfFileExists "$DESKTOP\Inner Harness.lnk" 0 skip_desktop_delete
+    ClearErrors
+    Delete "$DESKTOP\Inner Harness.lnk"
+    IfErrors uninstall_failed
+    skip_desktop_delete:
+    IfFileExists "$SMPROGRAMS\Inner Harness\Inner Harness.lnk" 0 skip_startmenu_delete
+    ClearErrors
+    Delete "$SMPROGRAMS\Inner Harness\Inner Harness.lnk"
+    IfErrors uninstall_failed
+    skip_startmenu_delete:
+    RMDir "$SMPROGRAMS\Inner Harness"
+  skip_registration:
+  ; Retain a temporary copy until both maintenance deletions succeed so a
+  ; read-only/locked ownership marker cannot strand the retry uninstaller.
+  ClearErrors
+  InitPluginsDir
+  CopyFiles /SILENT "$INSTDIR\data\Uninstall.exe" "$PLUGINSDIR\InnerHarness-Uninstall.retry.exe"
+  IfErrors uninstall_failed
+  ReadRegStr $0 HKCU "${PRODUCT_KEY}" "InstallLocation"
+  StrCmp $0 $INSTDIR 0 skip_unregister
+    StrCpy $RestoreRegistration 1
+    ClearErrors
+    DeleteRegKey HKCU "${PRODUCT_KEY}"
+    IfErrors uninstall_failed
+  skip_unregister:
+  ClearErrors
+  Delete "$INSTDIR\data\Uninstall.exe"
+  IfErrors uninstall_failed
+  ClearErrors
+  Delete "$INSTDIR\data\installed-product.ini"
+  IfErrors uninstall_restore_retry
+@REMOVE_DIRS@
+  RMDir "$INSTDIR"
+  ; No recursive removal: unknown files and external user data always remain.
+  Call un.ReleaseMutationLock
+  SetErrorLevel 0
+  Goto uninstall_done
+  uninstall_restore_retry:
+    ; The existing marker still belongs to this product. Restore the deleted
+    ; uninstaller before reporting failure; arbitrary ACL changes may require
+    ; permissions repair, which is why failure never claims a full rollback.
+    CopyFiles /SILENT "$PLUGINSDIR\InnerHarness-Uninstall.retry.exe" "$INSTDIR\data\Uninstall.exe"
+  uninstall_failed:
+    Call un.RestoreRegistration
+    IfSilent +2
+      MessageBox MB_ICONSTOP|MB_OK "Inner Harness uninstall could not finish. The installation may be incomplete. Your user data is retained. Check permissions or close programs using its files, then retry; some files or uninstall registration may need repair."
+    Call un.ReleaseMutationLock
+    SetErrorLevel 22
+    Abort
+  uninstall_done:
+SectionEnd

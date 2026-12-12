@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "product": "NSIS Unicode portable build compiler",
+  "version": "3.11",
+  "releaseDate": "2025-03-08",
+  "sourcePage": "https://nsis.sourceforge.io/Download",
+  "releasePage": "https://sourceforge.net/projects/nsis/files/NSIS%203/3.11/",
+  "downloadUrl": "https://prdownloads.sourceforge.net/nsis/nsis-3.11.zip?download",
+  "archivePath": "research/cache/nsis/nsis-3.11.zip",
+  "extractedRoot": "research/cache/nsis/nsis-3.11",
+  "bytes": 2361546,
+  "sha256": "c7d27f780ddb6cffb4730138cd1591e841f4b7edb155856901cdf5f214394fa1",
+  "publisherAuthenticated": false,
+  "observedCompilerVersion": "v3.11",
+  "provenance": "Downloaded via official NSIS SourceForge HTTPS endpoint and HTTPS SourceForge mirror. SHA256 is the locally observed archive pin, not an independently signed publisher digest.",
+  "scope": "Workspace-only build tool. No NSIS host installation; never bundled into the application. Pinned stable Unicode compiler with Windows 7 compatible installer stub; exact generated EXE still requires target-machine acceptance."
+}

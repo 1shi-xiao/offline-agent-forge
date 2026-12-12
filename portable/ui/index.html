@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inner Harness · 本机工作台</title>
+  <link rel="stylesheet" href="/ui/styles.css">
+  <script src="/ui/markdown.js" defer></script>
+  <script src="/ui/app.js" defer></script>
+</head>
+<body>
+  <noscript><div class="compat-warning">此工作台需要启用 JavaScript。也可以关闭浏览器，在程序目录运行 chat.cmd 使用控制台。</div></noscript>
+  <div id="unsupported" class="compat-warning" role="alert" hidden>此浏览器不支持安全连接与文件下载。请使用 IE 11 或更新的浏览器，或在程序目录运行 chat.cmd 使用控制台。</div>
+  <div id="app-shell" class="app-shell">
+    <aside class="sidebar" aria-label="任务与运行信息">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><div>Inner Harness<small>本机工作空间</small></div></div>
+      <button id="new-task" class="new-task-button" type="button" disabled><span aria-hidden="true">＋</span> 新建任务</button>
+      <label class="sr-only" for="task-search">搜索任务名称、摘要或工作目录</label>
+      <div class="task-search-box"><span aria-hidden="true">⌕</span><input id="task-search" type="search" maxlength="200" placeholder="搜索任务" autocomplete="off" disabled></div>
+      <div class="task-views" aria-label="任务视图"><button id="tasks-active" class="task-view active" type="button" aria-pressed="true">最近任务</button><button id="tasks-archived" class="task-view" type="button" aria-pressed="false">已归档</button></div>
+      <select id="session-select" disabled aria-label="选择已保存的任务" hidden><option value="">尚无任务</option></select>
+      <div class="task-navigation"><div id="task-list" class="task-list" aria-label="任务列表"></div><p id="task-list-empty" class="task-list-empty">还没有任务。选择工作目录，开始第一项工作。</p><button id="task-more" class="task-more" type="button" hidden>加载更多</button></div>
+      <p class="side-hint" id="session-hint" role="status">任务内容保存在这台电脑上。</p>
+      <div class="sidebar-bottom"><span class="local-dot" aria-hidden="true"></span><span id="model-id">等待连接</span><small>文件、配置与记录保存在本机</small></div>
+    </aside>
+    <div class="main-shell">
+      <header class="topbar"><div class="workspace-location"><button id="sidebar-toggle" class="icon-button sidebar-toggle" type="button" aria-label="展开或收起任务列表" aria-expanded="false">☰</button><span class="local-dot" aria-hidden="true"></span> 本机工作空间</div><div class="workbench-actions"><span id="connection-status" class="connection-status" role="status">正在连接本机服务</span><button id="model-settings" class="quiet-button" type="button" disabled>模型设置</button><button id="exit-app" class="quiet-button" type="button" disabled>退出工作台</button></div></header>
+      <section id="auth-panel" class="auth-panel" aria-label="连接本机服务" hidden>
+        <div><h2>连接本机工作台</h2><p>安装版可再次点击 Inner Harness 快捷方式打开已连接的页面；手动连接时，从 %LOCALAPPDATA%\InnerHarness\data\.private\backend-token 复制本机口令。便携版从工具目录 data/.private/backend-token 读取，自定义数据目录则读取对应路径。本机口令不是模型 API 密钥，只在本次页面内使用。</p></div>
+        <form id="auth-form"><label for="local-token">本机访问令牌</label><input id="local-token" type="password" autocomplete="off" spellcheck="false" required><button class="primary-button" type="submit">连接</button></form>
+        <p id="auth-error" class="error-text" role="alert" hidden></p>
+      </section>
+      <section id="setup-panel" class="setup-panel" aria-label="首次配置模型服务" hidden>
+        <span class="eyebrow">连接你的模型服务</span>
+        <h2 id="setup-title">准备这台电脑的工作台</h2>
+        <p class="setup-intro">填写实际部署信息。配置保存在本机；保存时检查本机运行环境，不测试模型服务连接。</p>
+        <form id="setup-form">
+          <div class="setup-fields">
+            <label for="setup-url">模型接口地址<input id="setup-url" type="text" maxlength="2048" autocomplete="off" spellcheck="false" placeholder="填写实际的内网模型接口地址" required></label>
+            <label for="setup-model">模型 ID<input id="setup-model" type="text" maxlength="256" autocomplete="off" spellcheck="false" placeholder="服务提供的精确模型 ID" required></label>
+            <label for="setup-key">模型 API 密钥 <span class="optional-label" id="setup-key-hint">可选</span><input id="setup-key" type="password" maxlength="4096" autocomplete="off" spellcheck="false" placeholder="首次无鉴权可留空；修改时留空保留原密钥"></label>
+            <label for="setup-context-window">上下文窗口（tokens）<input id="setup-context-window" type="number" min="1024" max="2097152" step="1" value="32768" required></label>
+            <label for="setup-max-output">单次最大输出（tokens）<input id="setup-max-output" type="number" min="128" max="65536" step="1" value="4096" required></label>
+          </div>
+          <p class="setting-hint">窗口填写模型服务实际配置值；输出上限必须小于窗口。系统会预留输出空间，历史较长时压缩发给模型的副本，原始记录仍保存在本机。</p>
+          <div class="model-options"><label><input id="setup-stream" type="checkbox" checked> 流式输出，边生成边显示</label><label><input id="setup-clear-key" type="checkbox"> 清除已保存的密钥</label></div>
+          <p class="setting-hint">支持 OpenAI 兼容接口；若模型服务不支持流式请求，可关闭流式输出。</p>
+          <label class="code-consent" for="setup-allow-code"><input id="setup-allow-code" type="checkbox"><span><strong>允许智能体在本机执行代码</strong><small>启用工作区写限制；系统隔离不可用时拒绝执行。Windows 后端仍可读取账户文件及访问网络，且会修改所选目录的 ACL/完整性标签。不勾选时仅进行文字对话。</small></span></label>
+          <p id="setup-error" class="error-text" role="alert" hidden></p>
+          <div class="setup-actions"><span>密钥单独保存在本机私有配置文件中。</span><div><button id="setup-cancel" class="cancel-button" type="button" hidden>返回工作台</button><button id="setup-submit" class="primary-button" type="submit">保存并开始</button></div></div>
+        </form>
+      </section>
+      <main id="workbench" class="workbench">
+        <section class="conversation-panel" aria-label="任务对话">
+          <div class="task-toolbar"><div class="task-heading"><h1 id="task-title">新任务</h1><span id="task-state" class="state-badge">尚未开始</span></div><div class="task-actions"><button id="task-rename" class="quiet-button" type="button" disabled>重命名</button><button id="task-pin" class="quiet-button" type="button" disabled>置顶</button><button id="task-archive" class="quiet-button" type="button" disabled>归档</button><button id="inspector-toggle" class="quiet-button inspector-toggle" type="button" aria-expanded="false" aria-controls="inspector-panel">文件与过程 <span aria-hidden="true">›</span></button></div></div>
+          <form id="rename-form" class="rename-panel" hidden aria-label="修改任务名称"><div id="rename-panel" hidden><label for="rename-title">任务名称</label><input id="rename-title" type="text" maxlength="80" autocomplete="off" required><button id="rename-save" class="primary-button" type="submit">保存</button><button id="rename-cancel" class="quiet-button" type="button">取消</button><p id="rename-error" class="error-text" role="alert" hidden></p></div></form>
+          <p id="archive-note" class="archive-note" role="status" hidden>此任务已归档。记录与工作文件保留，恢复任务后可继续。</p>
+          <div id="task-error" class="task-error" role="alert" hidden></div>
+          <div id="conversation-scroll" class="conversation-scroll">
+            <div id="welcome" class="welcome">
+              <div class="welcome-mark" aria-hidden="true">IH<span></span></div>
+              <h2>今天，想完成什么工作？</h2>
+              <p>选择一个工作文件夹，写下目标。<br>从整理材料到生成文档，都在你的目录里完成。</p>
+              <div class="welcome-note"><span class="section-label">从一项具体工作开始</span><p>读取当前目录的项目材料，整理进展、风险和下一步计划，生成一份汇报文档。</p></div>
+            </div>
+            <div id="messages" class="messages" aria-live="polite" aria-relevant="additions"></div>
+          </div>
+          <div class="composer-zone">
+            <div class="workspace-control" aria-label="工作文件夹">
+              <div class="workspace-heading"><label for="workspace-path">工作文件夹</label><span>脚本在此读取材料、保存成果</span></div>
+              <div class="workspace-fields"><input id="workspace-path" type="text" maxlength="4096" autocomplete="off" spellcheck="false" placeholder="选择文件夹或粘贴绝对路径，如 D:\我的项目"><button id="workspace-pick" class="folder-button" type="button" disabled>选择文件夹</button><button id="workspace-apply" class="folder-button" type="button" disabled>应用路径</button></div>
+              <p id="workspace-feedback" class="setting-hint" role="status">必须先选择并应用工作文件夹，才能输入和开始任务。</p>
+            </div>
+            <form id="task-form" class="composer">
+              <label class="sr-only" for="task-input">描述任务或继续对话</label>
+              <textarea id="task-input" rows="3" maxlength="100000" placeholder="描述任务，或继续补充要求……" disabled></textarea>
+              <div class="composer-bottom"><span>Enter 发送 · Shift + Enter 换行</span><div><button id="resume-button" class="folder-button resume-button" type="button" hidden>继续任务</button><button id="cancel-button" class="cancel-button" type="button" hidden>停止任务</button><button id="send-button" class="primary-button" type="submit" disabled>发送 <span aria-hidden="true">↑</span></button></div></div>
+            </form>
+            <p class="composer-footnote">任务上下文会发送到配置的模型服务。请检查生成内容。</p>
+          </div>
+        </section>
+        <aside id="inspector-panel" class="inspector" aria-label="成果与执行记录" hidden>
+          <div class="inspector-heading"><h2>任务资料</h2><button id="inspector-close" class="icon-button" type="button" aria-label="收起文件与过程">×</button></div>
+          <div class="inspector-tabs"><button id="inspector-files" class="inspector-tab active" type="button" aria-pressed="true">工作文件 <span id="artifact-count" class="count-badge">0</span></button><button id="inspector-events" class="inspector-tab" type="button" aria-pressed="false">执行记录</button></div>
+          <section id="artifact-section" class="artifact-section"><h3 class="section-label">工作文件</h3><p id="artifact-empty" class="empty-hint">任务文件会显示在这里，也可直接在所选文件夹中查看。</p><div id="artifact-list" class="artifact-list"></div><p id="download-status" class="download-status" role="status"></p></section>
+          <section id="execution-section" class="execution-section" hidden><div class="execution-heading"><h3 class="section-label">执行记录</h3><span id="execution-label">尚未开始</span></div><p id="timeline-empty" class="empty-hint">执行步骤与实际结果会出现在这里。</p><ol id="timeline" class="timeline"></ol></section>
+          <details class="context-panel" aria-label="上下文与模型用量"><summary>上下文与用量</summary><p id="context-budget">等待读取上下文容量</p><p id="token-usage">尚无模型调用用量</p><p id="token-total">本任务累计：0 tokens</p><p id="context-note" class="setting-hint">服务返回用量时显示实报值，否则显示本地估算；失败或中断时统计可能不完整。</p></details>
+          <details class="office-panel" aria-label="随包办公能力"><summary>本机能力与执行限制</summary><p id="office-capabilities" class="setting-hint">连接后显示已分发的能力包。</p><p class="setting-hint">处理文件，不驱动 Office/WPS 窗口。公式计算、扫描件 OCR、旧 DOC/XLS/PPT 和任意格式高保真转换暂不支持。</p><p id="runtime-info">连接后显示实际运行信息</p><p id="code-setting">尚未读取执行设置</p><p id="sandbox-status">等待读取执行限制</p><p id="model-url">使用启动时配置的模型服务</p></details>
+          <section class="folder-note"><h3>当前工作文件夹</h3><p id="workspace-current" class="folder-path">尚未选择文件夹</p><p>可直接在此目录查看材料和成果。切换目录不会搬移旧文件。</p><details class="diagnostics"><summary>诊断信息</summary><p id="session-id" class="folder-path"></p><h3 class="history-label">配置与历史记录</h3><p id="data-dir" class="folder-path">连接后显示目录</p><p>关闭浏览器页面不会停止本机服务。请使用上方“退出工作台”停止所有任务。</p></details></section>
+        </aside>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

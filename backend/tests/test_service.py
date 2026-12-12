@@ -1,0 +1,136 @@
+import tempfile
+import threading
+import time
+import unittest
+import os
+from pathlib import Path
+
+from inner_harness.errors import BackendError
+from inner_harness.service import AgentService
+
+
+class PausingModel:
+    def __init__(self):
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def complete(self, messages, tools, cancel):
+        self.entered.set()
+        while not self.release.wait(.02):
+            if cancel.is_set():
+                break
+        return {"role": "assistant", "content": "回复"}
+
+
+class ServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.model = PausingModel()
+        self.workspace = Path(self.temp.name) / 'chosen-workspace'
+        self.workspace.mkdir()
+        self.service = AgentService({},Path(self.temp.name),model=self.model)
+        self.addCleanup(self.service.close)
+
+    def wait_idle(self, session_id):
+        for _ in range(100):
+            if not self.service.status(session_id)["busy"]:
+                return self.service.status(session_id)
+            time.sleep(.02)
+        self.fail("Session did not stop")
+
+    def test_submit_runs_async_and_rejects_same_session_concurrency(self):
+        session = self.service.create_session(workspace=str(self.workspace))
+        session_id = session["sessionId"]
+        turn = self.service.submit(session_id,"开始")
+        self.assertTrue(self.model.entered.wait(1))
+        self.assertTrue(self.service.status(session_id)["busy"])
+        with self.assertRaises(BackendError) as rejected:
+            self.service.submit(session_id,"并发")
+        self.assertEqual(rejected.exception.status,409)
+        self.model.release.set()
+        state = self.wait_idle(session_id)
+        self.assertEqual(state["state"],"completed")
+        end = [e for e in self.service.events(session_id) if e["type"] == "turn.end"][-1]
+        self.assertEqual(end["data"]["turnId"],turn["turnId"])
+
+    def test_cancel_is_requested_until_worker_stops(self):
+        session_id = self.service.create_session(workspace=str(self.workspace))["sessionId"]
+        self.service.submit(session_id,"开始")
+        self.assertTrue(self.model.entered.wait(1))
+        self.assertTrue(self.service.cancel(session_id)["cancelRequested"])
+        self.assertEqual(self.wait_idle(session_id)["state"],"cancelled")
+
+    def test_artifact_path_rejects_traversal_and_unknown_session(self):
+        session_id = self.service.create_session(workspace=str(self.workspace))["sessionId"]
+        with self.assertRaises(BackendError):
+            self.service.artifact_path(session_id,"../session.json")
+        with self.assertRaises(BackendError):
+            self.service.status("../../escape")
+
+    def test_closed_service_does_not_accept_new_sessions(self):
+        self.service.close()
+        with self.assertRaises(BackendError):
+            self.service.create_session()
+
+    def test_events_cursor_and_completed_session_can_reopen(self):
+        session_id = self.service.create_session(workspace=str(self.workspace))["sessionId"]
+        self.model.release.set()
+        submitted = self.service.submit(session_id,"开始")
+        self.wait_idle(session_id)
+        last = self.service.events(session_id)[-1]["seq"]
+        self.assertEqual(self.service.events(session_id,last),[])
+        self.service.close()
+        reopened = AgentService({},Path(self.temp.name),model=self.model)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.status(session_id)["state"],"completed")
+        self.assertEqual(reopened.status(session_id)["turnId"],submitted["turnId"])
+
+    def test_paused_reason_reopens_and_next_user_turn_can_continue(self):
+        class Replies:
+            def __init__(inner):
+                inner.values = ['', '完成']
+            def complete(inner,messages,tools,cancel):
+                return {'role':'assistant','content':inner.values.pop(0)}
+        self.service.model = Replies()
+        sid = self.service.create_session(workspace=str(self.workspace))['sessionId']
+        self.service.submit(sid,'工作')
+        status = self.wait_idle(sid)
+        self.assertEqual(status['state'],'paused')
+        self.assertEqual(status['stop']['kind'],'empty_response')
+        self.service.close()
+        self.service = AgentService({'limits':{'max_steps':1,'max_tool_calls':1}},Path(self.temp.name),model=self.model)
+        self.addCleanup(self.service.close)
+        self.assertEqual(self.service.status(sid)['stop']['kind'],'empty_response')
+        self.model.release.set()
+        self.service.submit(sid,'继续任务')
+        self.assertEqual(self.wait_idle(sid)['state'],'completed')
+
+    def test_repeated_close_releases_journal_after_slow_model_finishes(self):
+        class SlowModel:
+            def complete(inner, messages, tools, cancel):
+                self.model.entered.set()
+                self.model.release.wait(2)
+                return {"role":"assistant","content":"late"}
+        self.service.close()
+        self.service = AgentService({},Path(self.temp.name),model=SlowModel())
+        self.addCleanup(self.service.close)
+        session_id = self.service.create_session(workspace=str(self.workspace))["sessionId"]
+        self.service.submit(session_id,"开始")
+        self.assertTrue(self.model.entered.wait(1))
+        self.service.close(timeout=0)
+        self.model.release.set()
+        self.service.close(timeout=3)
+        reopened = AgentService({},Path(self.temp.name),model=self.model)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.status(session_id)["state"],"cancelled")
+
+    @unittest.skipIf(os.name == "nt", "Creating symlinks may require a host privilege")
+    def test_artifact_listing_does_not_follow_external_directory_link(self):
+        session_id = self.service.create_session(workspace=str(self.workspace))["sessionId"]
+        outside = Path(self.temp.name) / "outside"
+        outside.mkdir()
+        (outside / "secret.txt").write_text("private", encoding="utf-8")
+        workspace = self.workspace
+        (workspace / "external").symlink_to(outside, target_is_directory=True)
+        self.assertEqual(self.service.status(session_id)["artifacts"], [])

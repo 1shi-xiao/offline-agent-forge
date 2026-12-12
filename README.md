@@ -1,0 +1,35 @@
+# Offline Agent Forge · 离线智能体工坊
+
+面向内网、每个人电脑独立运行的 Agent 打包工具。仓库名为 `offline-agent-forge`；现有程序和包名暂沿用 Inner Harness，便于兼容已部署版本。为明确的目标系统和办公场景，组合 Agent 核心、执行运行时与冻结依赖，生成可搬入内网的软件包。
+
+阶段性版本：**v0.1.0-alpha.1（源码预览）**。见[发布说明](docs/RELEASE-v0.1.0-alpha.1.md)。LibreOffice 暂未集成。
+
+## 打包工具台
+
+双击 `启动离线包构建台.cmd`，或运行 `python -I -B builder/server.py`。选择目标平台、场景与格式，查看依赖，开始打包，下载产物。只显示当前构建；退出后不保存构建状态。已生成的软件包仍保留在输出目录。
+
+当前提供 Win7 SP1 x64 的 Word 基础包、办公合集，以及银河麒麟桌面 V10 SP1 2503 x86_64 的办公合集。Win10、Ubuntu 与其他架构需补充独立配方和目标验证。构建通过只表示文件校验通过，不代表新包已完成目标机验收。
+
+- [工具台使用与素材准备](builder/README.zh.md)
+- [公开内容与发布边界](docs/公开内容说明.md)
+- [Agent 核心](backend/README.md)
+- [办公能力范围](packs/office-common/README.md)
+- [软件使用说明](docs/InnerHarness-简明使用说明.md)
+- [测试和虚拟机验证](tests/README.md)
+- [参与贡献](docs/CONTRIBUTING.md) · [安全说明](docs/SECURITY.md) · [第三方声明](docs/THIRD_PARTY_NOTICES.md)
+
+## 公开组成
+
+| 组成 | 位置与用途 |
+| --- | --- |
+| 打包平台 | `builder/`、`portable/`、`installer/`、`linux/` 和 `native/sandbox/`：交互、组包、校验、安装与执行限制 |
+| 配方配置 | `builder/recipes/`、`packs/office-common/`：目标、场景、版本锁定、依赖清单与验收脚本 |
+| Agent 核心 | `backend/`：循环、模型接口、工具协议、上下文、会话与跨系统执行 |
+| 成品软件包 | 单独发布的 ZIP / EXE / TAR.GZ，附 SHA256、第三方许可和包内清单 |
+| 测试工具 | 各模块 `tests/`、`tests/`、`lab/`：自动化测试和虚拟机验证脚本 |
+
+实验日志、截图、历史报告、虚拟机磁盘、系统镜像、凭据和本机运行配置不属于公开内容。当前研发目录含这些本机资料，不能直接整体压缩作为公开源码。
+
+导出明确的源码候选包：`python -I -B builder/export.py <输出.zip>`。它只读取 `builder/public-source.json` 中逐文件列出的内容，并生成源码哈希清单；不会扫描实验目录或自动加入新文件。成品包与构建素材单独管理，不把整个 `artifacts/` 放进源码。
+
+项目仍处于实验原型阶段。自有源码采用 [MIT 许可证](LICENSE)，第三方原有许可仍然适用；导出文件不等于已对外发布，也不表示再分发审查完成。

@@ -1,0 +1,49 @@
+# 独立 Agent 后端候选
+
+Python 3.7+ 标准库内核；本机 HTTP API、持久会话、OpenAI-compatible JSON/SSE 模型接口、显式选择本机 Python 执行工具。参考 DSH 的语义，不依赖其 Node/Cordis 内核。当前产品叠加办公能力包和原生写入沙盒，目标机结果以对应不可变发布包的验收报告为准；真实内网模型和办公显示效果需另验。
+
+## 本机运行
+
+在项目或候选包根目录执行：
+
+    python -I backend/tests/run_tests.py
+    python -I backend/demo.py --out research/.local/independent-backend-text-demo
+
+第二条启动一个真实 HTTP 的确定性 OpenAI-compatible fixture，经后端 API 创建会话、执行两轮模型返回的代码、验证历史并下载文件。它不是真实 Qwen，也不测模型生成质量。TXT 示例无外部依赖；使用已安装 python-docx 的解释器可加 --word。Windows 文件采用显式 UTF-8 字节写入，避免 CRLF 改变测试摘要。
+
+候选 ZIP 包含 runtime-python/python.exe 和冻结办公库：
+
+    runtime-python\python.exe -I backend/tests/run_tests.py
+    runtime-python\python.exe -I backend/demo.py --word --out research/.local/independent-backend-word-demo
+
+或双击 run-tests.cmd / run-demo-word.cmd；无暂停、无下载。输出和会话在 research/.local 内。DOCX 只检查结构与文字，不承诺分页显示。
+
+## 连接实际内网模型
+
+复制 backend/config.example.json 为被忽略的 backend/config.local.json，填写实际 base_url、模型 id 和 python.executable；相对解释器路径以配置文件所在目录解析。鉴权从配置指定的环境变量读取，不写入配置、仓库或日志。执行模型代码必须在配置中显式设置 allow_code_execution=true；默认 false。
+
+    python -I backend/run.py serve --config backend/config.local.json --port 8765
+
+ZIP 可使用 run-backend.cmd --config backend/config.local.json。默认数据目录 research/.local/independent-backend-data，默认凭据文件为其 .private/backend-token。--storage 和 --token-file 可指定本地私人目录，请勿放入源码跟踪路径。--port 0 可由系统分配端口。启动只显示地址、数据目录与执行开关，不显示密钥。token 首次随机生成并持久化，重启复用；直接 token 符号链接被拒绝。Unix 新文件权限为 0600；Windows 权限继承父目录，请使用本人私有目录。父目录需可信，本实现不提供同账户隔离或 Windows ACL 沙箱。
+
+API 所有路径需 Authorization: Bearer <本地凭据>，包括 /health。凭据应由本地客户端读取私人文件，不从模型消息或终端共享。POST /v1/sessions 必须以 JSON {"workspace":"D:\\本人项目"} 创建会话，不允许缺省目录；POST /v1/sessions/{id}/messages 以 JSON {"text":"任务","workspace":"D:\\本人项目"} 提交，附带目录用于在入队前核对路径是否已被其他窗口更改；GET /v1/sessions/{id} 查询真实目录和 workspaceSelected/workspaceReady；GET /v1/sessions/{id}/events?after=0 查询事件；POST /v1/sessions/{id}/workspace 以 {"workspace":"绝对路径"} 为闲置任务设置目录；POST /v1/sessions/{id}/cancel 取消；GET /v1/sessions/{id}/artifacts/{relative} 下载结果。无明确目录记录的旧任务可以查看但不能继续执行，须先设置目录。绑定 127.0.0.1，限制 Host/Origin，不配置跨域公共访问。
+
+上下文包含已提交的用户、模型、工具结果及有来源的重复调用提醒。按模型窗口减去单次最大输出和安全余量计算输入容量，超出时先摘录旧的完整回合，再缩短当前回合中完整配对的工具结果；执行状态、结果头尾摘录与原始日志编号保留，用户要求、调用编号和完整参数不改，不重放工具操作。原始日志不变，摘录不是语义摘要，细节需分段重读源文件；必须保留的内容仍超限时拒绝发送。服务返回 usage 时记录实报值，否则标明估算。统计不作为累计用量停止条件。
+
+AgentLoop 没有总轮次、工具次数、总时长或累计 Token 限制。相同工具和规范化参数连续重复 3/5/8 次只提醒。非空无工具最终答复结束；空答复暂停；用户取消或实际协议/执行故障明确结束。turn.end 和状态 API 返回 stop 原因；未正常完成时 turn.notice 提供本地说明，agent.reminder/turn.notice 在界面标为工作台来源。继续通过 /messages 新提交用户回合，不自动重放旧工具。单请求/单工具超时、上下文/输出/日志容量和隔离限制保留。
+
+不配置原生沙盒的独立开发入口不提供文件或网络隔离。产品包启用 workspace-write 时使用受限令牌、Low 完整性与 Job 约束普通文件写入及进程清理，建立限制失败则拒绝执行；读取和联网不隔离。完整边界见 native/sandbox/README.md。工具取消主动终止进程范围；模型请求取消为协作式，DNS 工作线程可暂存但有并发上限。任务期间不安装依赖。
+
+## 任务目录和元数据
+
+`GET /v1/sessions?view=active&q=关键词&offset=0&limit=50` 返回 `sessions,total,nextOffset,warnings`，支持 active/archived/all、摘要检索、分页，置顶优先/最近活动排序。`POST /v1/sessions/{id}/metadata` 接受 title/pinned/archived 的非空子集，返回任务摘要；标题1–80字、布尔字段严格校验。运行中的任务拒绝更改；归档后的任务在 service.submit 中拒绝执行，恢复后重新校验工作目录。
+
+内部UUID保持稳定；首条已接收请求在本地提炼标题，无额外模型请求。显示元数据在 task.json 原子保存，列表只读扫描未加载历史，或使用现存 live Journal 的已提交快照，不创建 Journal、不做恢复或改写。缓存满时只关闭闲置会话，不限制磁盘任务历史为32条；有问题的任务用只读记录和 warnings 单独标明。分页 nextOffset=null 表示结束。
+
+## 离线构建与核验
+
+    python -I backend/scripts/build_candidate.py --out artifacts/independent-backend-candidate.zip
+
+构建器只读取固定 SHA256 的 artifacts/win7-x64-probe-kit-20261012.zip，按原 kit-manifest.json 逐文件校验 runtime-python，加入当前 backend 源码和测试。不会使用可变研究环境中的库，不下载 Node 或其他资源。候选中的 independent-backend-manifest.json 列出文件校验值；ZIP 同目录提供 .sha256。解包后可运行 runtime-python\python.exe -I backend/scripts/build_candidate.py --verify . 核验所有清单文件。摘要用于检查完整性，不证明发布者身份。包标记 targetQualified=false。
+
+模型消息会发往配置的内网模型服务。日志与产物可能包含任务资料，应保存在私人目录；源代码测试使用公开模拟文本。未提供真实模型接口和 Win7 完整测试环境时，相应验收保持待验证。
