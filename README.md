@@ -4,6 +4,8 @@
 
 阶段性版本：**v0.1.0-alpha.1（源码预览）**。见[发布说明](docs/RELEASE-v0.1.0-alpha.1.md)。LibreOffice 暂未集成。
 
+**本次仅发布源码，不含安装包或便携包；源码 ZIP 不能直接安装。**
+
 ## 打包工具台
 
 双击 `启动离线包构建台.cmd`，或运行 `python -I -B builder/server.py`。选择目标平台、场景与格式，查看依赖，开始打包，下载产物。只显示当前构建；退出后不保存构建状态。已生成的软件包仍保留在输出目录。
@@ -14,8 +16,8 @@
 - [公开内容与发布边界](docs/公开内容说明.md)
 - [Agent 核心](backend/README.md)
 - [办公能力范围](packs/office-common/README.md)
-- [软件使用说明](docs/InnerHarness-简明使用说明.md)
-- [测试和虚拟机验证](tests/README.md)
+- [已有成品包：使用指南](docs/InnerHarness-简明使用说明.md)
+- [开发者：源码测试](tests/README.md)
 - [参与贡献](docs/CONTRIBUTING.md) · [安全说明](docs/SECURITY.md) · [第三方声明](docs/THIRD_PARTY_NOTICES.md)
 
 ## 公开组成
