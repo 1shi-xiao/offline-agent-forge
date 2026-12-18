@@ -4,6 +4,10 @@ Python 3.7+ 标准库内核；本机 HTTP API、持久会话、OpenAI-compatible
 
 ## 本机运行
 
+配置 `allow_code_execution` 和 `allow_shell_execution` 均为 `true`，并启用 OS 沙箱后，模型可以在任务工作区前台调用 Shell。Windows 7 使用 `cmd`，较新的 Windows 使用 `pwsh`，Linux 使用 `bash`。每次调用启动新进程，支持各自 Shell 的原生管道和重定向，返回退出码及有上限的 stdout/stderr。工具接受可选 `workdir`，必须是工作区内已有目录。超时和停止沿用执行器的进程树清理。PowerShell 入口优先查找本机 PATH 上安装的 PowerShell 7，再选用系统自带的 Windows PowerShell。Windows 7 系统自带的 PowerShell 在实测环境中无法以受限令牌启动，因此使用系统 `cmd.exe`，输出按系统 OEM 代码页读取。当前范围为前台一次性命令。
+
+Windows 7 的 `cmd` 使用指定的 `workdir` 作为本次沙箱写入根，与专用临时目录一起构成可写范围。对已有子目录需要写入时，将各目录分别指定为命令的 `workdir`。
+
 在项目或候选包根目录执行：
 
     python -I backend/tests/run_tests.py

@@ -511,7 +511,7 @@
       var modules = runtime.modules || {};
       for (var name in modules) { if (Object.prototype.hasOwnProperty.call(modules,name)) { parts.push(name + ' ' + (modules[name].available ? modules[name].version || '可用' : '不可用')); } }
       text('runtime-info',parts.length ? parts.join(' · ') : '未启用脚本运行环境');
-      text('code-setting',info.allowCode ? '本机代码执行：已启用' : '本机代码执行：已关闭');
+      text('code-setting',info.allowCode ? (info.allowShell ? '本机代码执行：Python 和 Shell' : '本机代码执行：Python') : '本机代码执行：已关闭');
       var sandbox = info.sandbox || {};
       text('sandbox-status',!info.allowCode ? '执行限制：代码执行关闭' : sandbox.mode === 'off' ? '执行限制：未配置系统隔离' : !sandbox.available ? '执行限制：暂不可用，脚本将被拒绝' : '执行限制：工作区写限制（部分隔离）；读取和网络仍开放。执行时验证是否生效。');
       var office = info.office || {};
@@ -559,6 +559,7 @@
         var actual = info.model || {};
         saved = saved && actual.base_url === expectedSettings.base_url && actual.id === expectedSettings.model_id &&
           actual.stream === expectedSettings.stream && info.allowCode === expectedSettings.allow_code_execution &&
+          (info.allowShell === true) === expectedSettings.allow_shell_execution &&
           (actual.context_window || 32768) === expectedSettings.context_window && (actual.max_output_tokens || 4096) === expectedSettings.max_output_tokens;
       }
       if (saved) { finishSetup(); applyAppInfo(info); }
@@ -662,6 +663,7 @@
     el('setup-url').value = model.base_url || ''; el('setup-model').value = model.id || '';
     el('setup-key').value = ''; el('setup-clear-key').checked = false;
     el('setup-stream').checked = model.stream !== false; el('setup-allow-code').checked = appInfo.allowCode === true;
+    el('setup-allow-shell').checked = appInfo.allowShell === true;
     el('setup-context-window').value = String(model.context_window || 32768);
     el('setup-max-output').value = String(model.max_output_tokens || 4096);
     controls(); el('setup-url').focus();
@@ -681,8 +683,9 @@
       text('setup-error','请填写有效上下文窗口和输出上限：窗口 1024–2097152，输出 128–65536；扣除输出与安全余量后，至少保留 256 tokens 输入容量。'); show('setup-error',true); return;
     }
     var payload = {base_url:baseUrl,model_id:modelId,api_key:el('setup-key').value,allow_code_execution:el('setup-allow-code').checked === true,
+      allow_shell_execution:el('setup-allow-shell').checked === true,
       stream:el('setup-stream').checked === true,clear_api_key:el('setup-clear-key').checked === true,context_window:contextWindow,max_output_tokens:maxOutput};
-    expectedSettings = {base_url:baseUrl,model_id:modelId,stream:payload.stream,allow_code_execution:payload.allow_code_execution,context_window:contextWindow,max_output_tokens:maxOutput};
+    expectedSettings = {base_url:baseUrl,model_id:modelId,stream:payload.stream,allow_code_execution:payload.allow_code_execution,allow_shell_execution:payload.allow_shell_execution,context_window:contextWindow,max_output_tokens:maxOutput};
     generation += 1; var epoch = generation;
     setupPending = true; el('setup-submit').disabled = true; text('setup-submit','正在保存…'); show('setup-error',false);
     // Clear the visible password immediately; keep no model credential in page state.

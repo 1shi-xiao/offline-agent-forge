@@ -37,7 +37,8 @@ from run import load_token
 def validate_settings(config):
     if (not isinstance(config, dict) or not isinstance(config.get('base_url'), str)
             or not isinstance(config.get('model_id'), str) or not config['model_id'].strip()
-            or not isinstance(config.get('allow_code_execution'), bool)):
+            or not isinstance(config.get('allow_code_execution'), bool)
+            or not isinstance(config.get('allow_shell_execution', False), bool)):
         raise ValueError('Invalid settings')
     OpenAICompatibleModel(config['base_url'], config['model_id'])
     if config.get('timeout', 60) != 60:
@@ -71,10 +72,10 @@ def atomic_private_write(path, text):
 
 
 def save_settings(data, base_url, model_id, key, allow_code, stream=True,
-                  context_window=32768, max_output_tokens=4096):
+                  context_window=32768, max_output_tokens=4096, allow_shell=False):
     config = validate_settings({'schemaVersion': 2, 'base_url': base_url.strip(),
                                 'model_id': model_id.strip(), 'timeout': 60,
-                                'allow_code_execution': allow_code, 'stream': stream,
+                                'allow_code_execution': allow_code, 'allow_shell_execution': allow_shell, 'stream': stream,
                                 'context_window': context_window, 'max_output_tokens': max_output_tokens})
     if not isinstance(key, str) or '\n' in key or '\r' in key or len(key.encode('utf-8')) > 4096:
         raise ValueError('Invalid credential')
@@ -142,7 +143,8 @@ def configure(data):
     print('脚本启用部分系统写入限制，仅允许写入工作目录和专用临时目录；无法建立限制时拒绝执行。')
     print('读取和联网未隔离，目录权限修改会保留；请仅对可信任务开启，并先备份材料。')
     allow = input('允许模型执行本机 Python 代码？输入 YES 开启，其余输入只启用对话：').strip() == 'YES'
-    save_settings(data, url, model, key, allow)
+    allow_shell = allow and input('同时允许模型执行本机 Shell 命令？输入 YES 开启：').strip() == 'YES'
+    save_settings(data, url, model, key, allow, allow_shell=allow_shell)
     print('配置已保存在 data/config.json；密钥单独保存在 data/.private/。')
 
 
@@ -286,6 +288,7 @@ class AppHandler(_Handler):
                                  'office': office_capabilities(),
                                  'sandbox': self.server.service.execution_capability() if getattr(self.server.service, 'configured', True) else {'mode': 'off', 'available': False, 'enforcement': 'none'},
                                  'allowCode': self.server.service.allow_code,
+                                 'allowShell': settings.get('allow_shell_execution', False),
                                  'dataDir': str(self.server.data_directory),
                                  'defaultWorkspace': workspace, 'defaultWorkspaceReady': workspace_ready(workspace),
                                  'sessions': catalog['sessions'], 'sessionsTotal': catalog['total'],
@@ -331,6 +334,7 @@ def make_app_server(service, token, settings, data, ui=None, port=0):
 def service_from_settings(settings, key, data, runtime):
     office = office_capabilities()
     config = {'allow_code_execution': settings['allow_code_execution'], 'stream': settings.get('stream', True),
+              'allow_shell_execution': settings.get('allow_shell_execution', False),
               'sandbox_mode': 'workspace-write',
               'context_window': settings.get('context_window', 32768),
               'max_output_tokens': settings.get('max_output_tokens', 4096),
@@ -438,11 +442,12 @@ class FirstRunHost:
             if self.configured and not update:
                 raise BackendError('already_configured', 'Stop the application and use configure.cmd to change settings', 409)
             try:
-                if not isinstance(payload, dict) or set(payload) - {'base_url','model_id','api_key','allow_code_execution','stream','clear_api_key','context_window','max_output_tokens'}:
+                if not isinstance(payload, dict) or set(payload) - {'base_url','model_id','api_key','allow_code_execution','allow_shell_execution','stream','clear_api_key','context_window','max_output_tokens'}:
                     raise ValueError()
                 settings = validate_settings({'schemaVersion':1, 'base_url':payload['base_url'],
                                                'model_id':payload['model_id'], 'timeout':60,
                                                'allow_code_execution':payload['allow_code_execution'],
+                                               'allow_shell_execution':payload.get('allow_shell_execution', self.settings.get('allow_shell_execution', False)),
                                                'stream': payload.get('stream', True),
                                                'context_window': payload.get('context_window', 32768),
                                                'max_output_tokens': payload.get('max_output_tokens', 4096)})
@@ -463,7 +468,8 @@ class FirstRunHost:
             def persist():
                 save_settings(self.data, settings['base_url'], settings['model_id'], key,
                               settings['allow_code_execution'], settings['stream'],
-                              settings['context_window'], settings['max_output_tokens'])
+                              settings['context_window'], settings['max_output_tokens'],
+                              allow_shell=settings['allow_shell_execution'])
             try:
                 if self.configured:
                     self._service.reconfigure(new_service, persist)

@@ -213,7 +213,7 @@ def _create_session(path):
             kernel.CloseHandle(token)
 
 
-def execute(executor, code, workspace, cancel, timeout, output_limit):
+def execute(executor, code, workspace, cancel, timeout, output_limit, encoding='utf-8', write_scope=None):
     from ..executor import Capture, BOOTSTRAP
     began = time.monotonic()
     execution_id = uuid.uuid4().hex
@@ -227,7 +227,7 @@ def execute(executor, code, workspace, cancel, timeout, output_limit):
     process = None
     session = None
     threads = []
-    stdout, stderr = Capture(output_limit), Capture(output_limit)
+    stdout, stderr = Capture(output_limit, encoding), Capture(output_limit, encoding)
     scope = None
     status_path = None
     try:
@@ -240,6 +240,9 @@ def execute(executor, code, workspace, cancel, timeout, output_limit):
         protected = _protected_roots(executor)
         if workspace == Path.home() or any(_nested(path, workspace) or _nested(workspace, path) for path in protected):
             raise ValueError('Workspace must not overlap application/runtime trees or be the whole user home')
+        native_workspace = _plain_path(write_scope) if write_scope is not None else workspace
+        if not _nested(native_workspace, workspace):
+            raise ValueError('Write scope must be inside the workspace')
         temp_root = _plain_path(executor.sandbox_temp_root or workspace.parent / '.inner-harness-sandbox-temp')
         if workspace == Path(workspace.anchor) or _nested(workspace, temp_root) or _nested(temp_root, workspace):
             raise ValueError('Workspace and sandbox temp root must be separate, non-overlapping narrow directories')
@@ -262,8 +265,9 @@ def execute(executor, code, workspace, cancel, timeout, output_limit):
         kwargs = {}
         if os.name == 'nt':
             status_path = session / 'status.json'
-            command = [str(_runner(executor.sandbox_runner)), executor.sandbox_mode, str(workspace), str(private_temp), '1',
-                       _sid(os.path.normcase(str(workspace))), _sid(execution_id), str(status_path), str(max(1,int(timeout*1000)))] + command
+            report['writeScope'] = str(native_workspace)
+            command = [str(_runner(executor.sandbox_runner)), executor.sandbox_mode, str(native_workspace), str(private_temp), '1',
+                       _sid(os.path.normcase(str(native_workspace))), _sid(execution_id), str(status_path), str(max(1,int(timeout*1000)))] + command
             # One hidden inherited console, never CREATE_NO_WINDOW on the restricted child.
             startup = subprocess.STARTUPINFO()
             startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
@@ -339,7 +343,7 @@ def execute(executor, code, workspace, cancel, timeout, output_limit):
                     report.update(native)
                     report['launchValidated'] = bool(native['enforced'])
                     if native['errorKind']:
-                        report['reason'] = _native_failure_message(native, workspace, private_temp)
+                        report['reason'] = _native_failure_message(native, native_workspace, private_temp)
                     result['cleanupVerified'] = result['cleanupVerified'] and native['cleanupVerified']
                     result['exitCode'] = native['exitCode']
                     if native['errorKind']:

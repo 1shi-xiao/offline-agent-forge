@@ -29,6 +29,13 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(key, 'synthetic-key')
             self.assertEqual(loaded['base_url'], 'http://model.intra:8000/v1')
             self.assertTrue(loaded['allow_code_execution'])
+            self.assertFalse(loaded['allow_shell_execution'])
+
+    def test_independent_shell_setting_is_persisted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            app.save_settings(data, 'http://model.intra/v1', 'local-qwen', '', True, allow_shell=True)
+            self.assertTrue(app.load_settings(data)[0]['allow_shell_execution'])
 
     def test_invalid_url_and_nonboolean_execution_are_rejected_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:

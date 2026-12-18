@@ -11,6 +11,7 @@ from pathlib import Path
 
 from inner_harness.executor import PythonExecutor
 from inner_harness.platforms import select_platform
+from inner_harness.tools import ShellTool
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -96,6 +97,52 @@ print(json.dumps({'denied':denied,'read':outside.read_text(),'temp':tempfile.get
         self.assertEqual(result['errorKind'], 'sandbox_unavailable')
         self.assertFalse((self.workspace / 'must-not-exist').exists())
         self.assertFalse(result['sandbox']['enforced'])
+
+    def test_foreground_shell_pipeline_redirection_and_status(self):
+        executor = self.executor()
+        if not executor.capability()['available']:
+            self.skipTest('Native sandbox runner required')
+        folder = self.workspace / 'subfolder'
+        folder.mkdir()
+        tool = ShellTool(executor, self.workspace, 10, 4096)
+        command = {'pwsh': "'payload' | ForEach-Object { $_.ToUpperInvariant() } > result.txt; Get-Content result.txt",
+                   'cmd': 'echo PAYLOAD|findstr PAYLOAD > result.txt && type result.txt',
+                   'bash': "printf '%s\\n' payload | tr 'a-z' 'A-Z' > result.txt && cat result.txt"}[tool.name]
+        result = tool.execute({'command': command, 'description': 'Write and read a result',
+                               'workdir': 'subfolder'}, threading.Event())
+        self.assertIsNone(result['errorKind'], result)
+        self.assertEqual(result['stdout'].strip(), 'PAYLOAD')
+        self.assertTrue((folder / 'result.txt').is_file())
+        self.assertTrue(result['sandbox']['enforced'] and result['cleanupVerified'], result)
+        failure = tool.execute({'command': 'exit /b 17' if tool.name == 'cmd' else 'exit 17',
+                                'description': 'Check exit status'}, threading.Event())
+        self.assertEqual(failure['exitCode'], 17, failure)
+        self.assertEqual(failure['errorKind'], 'command_failed', failure)
+
+    def test_foreground_shell_does_not_run_with_missing_sandbox(self):
+        executor = self.executor(sandbox_runner=self.root / 'missing')
+        command = 'echo unexpected > must-not-exist'
+        result = executor.execute_shell(command, self.workspace, self.workspace, threading.Event())
+        self.assertEqual(result['errorKind'], 'sandbox_unavailable', result)
+        self.assertFalse((self.workspace / 'must-not-exist').exists())
+
+    def test_foreground_shell_times_out_and_can_be_cancelled(self):
+        executor = self.executor()
+        if not executor.capability()['available']:
+            self.skipTest('Native sandbox runner required')
+        command = {'pwsh': 'Start-Sleep -Seconds 30',
+                   'cmd': 'ping -n 31 127.0.0.1 > nul', 'bash': 'sleep 30'}[ShellTool.name]
+        for expected, timeout in (('timeout', 1.5), ('cancelled', 10)):
+            cancel = threading.Event()
+            if expected == 'cancelled':
+                timer = threading.Timer(1.5, cancel.set)
+                self.addCleanup(timer.cancel)
+                timer.start()
+            result = executor.execute_shell(command, self.workspace, self.workspace, cancel, timeout=timeout)
+            self.assertEqual(result['errorKind'], expected, result)
+            self.assertTrue(result['sandbox']['enforced'] and result['cleanupVerified'], result)
+            self.assertEqual(result['timedOut'], expected == 'timeout')
+            self.assertEqual(result['aborted'], expected == 'cancelled')
 
     @unittest.skipUnless(os.name == 'nt', 'native Windows backend')
     def test_default_runner_resolves_explicit_bundled_layout(self):

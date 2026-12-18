@@ -9,6 +9,7 @@ from pathlib import Path
 
 from inner_harness.executor import PythonExecutor
 from inner_harness.platforms import select_platform
+from inner_harness.tools import ShellTool
 
 
 class ExecutorTests(unittest.TestCase):
@@ -34,6 +35,13 @@ class ExecutorTests(unittest.TestCase):
         result = self.execute("import inner_missing_library_92f15")
         self.assertEqual(result["errorKind"],"missing_dependency")
         self.assertNotEqual(result["exitCode"],0)
+
+    def test_shell_requires_isolation_and_rejects_a_workdir_outside_workspace(self):
+        tool = ShellTool(self.executor, self.workspace, 3, 4096)
+        arguments = {'command': 'exit 0', 'description': 'Check exit status'}
+        self.assertEqual(tool.execute(dict(arguments, workdir='..'), threading.Event())['error']['kind'],
+                         'invalid_workdir')
+        self.assertEqual(tool.execute(arguments, threading.Event())['errorKind'], 'sandbox_unavailable')
 
     def test_exception_is_reported(self):
         self.assertEqual(self.execute("raise ValueError('失败')")["errorKind"],"code_error")

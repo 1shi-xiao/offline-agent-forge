@@ -4,9 +4,11 @@ import time
 import unittest
 import os
 from pathlib import Path
+from unittest.mock import patch
 
 from inner_harness.errors import BackendError
 from inner_harness.service import AgentService
+from inner_harness.tools import ShellTool
 
 
 class PausingModel:
@@ -53,6 +55,26 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(state["state"],"completed")
         end = [e for e in self.service.events(session_id) if e["type"] == "turn.end"][-1]
         self.assertEqual(end["data"]["turnId"],turn["turnId"])
+
+    def test_shell_is_registered_only_when_enabled_with_isolation(self):
+        class Executor:
+            sandbox_mode = 'workspace-write'
+
+            def execute_shell(self, *args):
+                raise AssertionError('Registration must not execute a command')
+
+        executor = Executor()
+        common = {'allow_code_execution': True}
+        with patch.object(AgentService, '_inspect_runtime', return_value={}):
+            enabled = AgentService(dict(common, allow_shell_execution=True),
+                                   self.workspace / 'enabled', model=self.model, executor=executor)
+            disabled = AgentService(common, self.workspace / 'disabled', model=self.model, executor=executor)
+        self.addCleanup(enabled.close)
+        self.addCleanup(disabled.close)
+        session = enabled.create_session(workspace=str(self.workspace))['sessionId']
+        self.assertIn(ShellTool.name, enabled._load(session)['loop'].tools)
+        enabled.reconfigure(disabled, lambda: None)
+        self.assertNotIn(ShellTool.name, enabled._load(session)['loop'].tools)
 
     def test_cancel_is_requested_until_worker_stops(self):
         session_id = self.service.create_session(workspace=str(self.workspace))["sessionId"]

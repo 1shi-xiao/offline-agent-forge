@@ -1,5 +1,6 @@
 {
   "allow_code_execution": false,
+  "allow_shell_execution": false,
   "model": {
     "base_url": "http://127.0.0.1:8000/v1",
     "id": "REPLACE_WITH_DEPLOYED_MODEL_ID",
