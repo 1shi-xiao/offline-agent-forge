@@ -76,6 +76,18 @@ class ModelTests(unittest.TestCase):
             self.assertEqual(exc.exception.kind, expected)
             self.assertNotIn('private-text', str(exc.exception))
 
+    def test_summarize_uses_same_endpoint_with_per_request_output_limit_and_no_tools(self):
+        model = OpenAICompatibleModel(self.url, 'fixture', max_output_tokens=4096)
+        messages = [{'role': 'system', 'content': 'Summarize'}, {'role': 'user', 'content': 'History'}]
+        self.assertEqual(model.summarize(messages, threading.Event(), 256)['content'], '你好')
+        payload = json.loads(self.server.requests[-1][2])
+        self.assertEqual(payload['messages'], messages)
+        self.assertEqual(payload['max_tokens'], 256)
+        self.assertFalse(payload['stream'])
+        self.assertNotIn('tools', payload)
+        model.complete(messages, [], threading.Event())
+        self.assertEqual(json.loads(self.server.requests[-1][2])['max_tokens'], 4096)
+
     def test_real_request_is_utf8_nonstream_and_key_only_in_header(self):
         tools = [{'type': 'function', 'function': {'name': 'execute_python', 'parameters': {'type': 'object'}}}]
         result = OpenAICompatibleModel(self.url, 'fixture', api_key='secret-test').complete(

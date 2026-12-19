@@ -281,8 +281,11 @@
   function renderStep(event) {
     var data = event.data || {}, title = '', detail = '', output = '', failure = false;
     if (event.type === 'model.request') { title = '请求模型'; detail = '第 ' + data.attempt + ' 次请求 · ' + data.messages + ' 条上下文消息'; }
-    else if (event.type === 'model.usage') { title = '模型用量'; detail = '输入 ' + data.promptTokens + ' · 输出 ' + data.completionTokens + ' · 合计 ' + data.totalTokens + ' tokens' + (data.source === 'provider' ? '（服务端实报）' : '（本地估算）'); }
+    else if (event.type === 'model.usage') { title = data.purpose === 'compaction' ? '摘要模型用量' : '模型用量'; detail = '输入 ' + data.promptTokens + ' · 输出 ' + data.completionTokens + ' · 合计 ' + data.totalTokens + ' tokens' + (data.source === 'provider' ? '（服务端实报）' : '（本地估算）'); }
     else if (event.type === 'context.compacted') { title = '上下文已压缩'; detail = '较早历史转为有界摘要，原始记录保留；摘要可能遗漏细节。'; }
+    else if (event.type === 'context.summary_started') { title = '正在生成历史摘要'; }
+    else if (event.type === 'context.checkpoint') { title = '语义摘要已保存'; detail = '压缩了 ' + data.removedTurns + ' 个历史回合，原始记录保留。'; }
+    else if (event.type === 'context.summary_failed') { title = '语义摘要失败'; detail = '未覆盖已保存的历史摘要，可继续使用原始历史或本地摘录。'; }
     else if (event.type === 'agent.reminder') { title = '重复调用提醒'; detail = bounded(data.text,1800); }
     else if (event.type === 'plan.updated') {
       title = '计划与验收';
@@ -347,6 +350,9 @@
       if (event.type === 'assistant.delta') { renderDelta(event.data); }
       if (event.type === 'context.status') { renderContext(event.data); }
       if (event.type === 'model.usage') { renderUsage(event.data); }
+      if (event.type === 'context.checkpoint') {
+        text('context-note','已保存语义摘要。下次请求与恢复会话时使用摘要，原始记录保留。');
+      }
       if (event.type === 'context.compacted') {
         text('context-note',event.data.compressedToolResults > 0 ?
           '已缩短本轮 ' + event.data.compressedToolResults + ' 条已完成工具输出' + (event.data.removedTurns > 0 ? '及较早历史' : '') + '。原始记录保留，摘录可能遗漏细节；可按章节继续读取，不必重复修改文件。' :
@@ -358,7 +364,10 @@
       }
       if (event.type === 'message') {
         if ((event.data.message || {}).role === 'assistant') { finishStream(true); }
-        renderMessage(event.data.message || {});
+        var committedMessage = event.data.message || {};
+        if (event.data.localOnly && committedMessage.role === 'assistant') {
+          renderMessage({role:'assistant',source:'workbench',content:committedMessage.content});
+        } else { renderMessage(committedMessage); }
       }
       if (event.type === 'turn.end') { finishStream(false); streamId = ''; }
       renderStep(event);

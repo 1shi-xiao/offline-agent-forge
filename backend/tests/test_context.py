@@ -33,6 +33,88 @@ def assistant(text='done', usage=None):
 
 
 class ContextTests(unittest.TestCase):
+    def test_semantic_compaction_persists_and_reuses_checkpoint(self):
+        class SummaryModel(Model):
+            def __init__(self, replies):
+                super().__init__(replies)
+                self.summaries = []
+
+            def summarize(self, messages, cancel, max_output_tokens):
+                self.summaries.append(copy.deepcopy(messages))
+                return assistant('DECISION: keep the verified source file and tested approach',
+                                 usage={'promptTokens': 900, 'completionTokens': 20, 'totalTokens': 920})
+
+        for i in range(10):
+            self.old_turn('old-%d' % i, 'task %d ' % i + 'x' * 350)
+        original = self.journal.messages()
+        model = SummaryModel([assistant(), assistant()])
+        loop = AgentLoop(self.journal, model, context_window=4096, max_output_tokens=512)
+        self.assertEqual(loop.run('follow up', threading.Event())['state'], 'completed')
+        self.assertGreaterEqual(len(model.summaries), 1)
+        self.assertIn('task 0', model.summaries[0][-1]['content'])
+        self.assertTrue(any('DECISION:' in m.get('content', '') for m in model.requests[0]))
+        self.assertEqual(self.journal.messages()[:len(original)], original)
+        summary_count = len(model.summaries)
+        self.assertEqual(len(self.events('context.checkpoint')), summary_count)
+        self.assertEqual(self.events('model.usage')[0]['purpose'], 'compaction')
+        restored = AgentLoop(self.journal, model, context_window=4096, max_output_tokens=512)
+        self.assertEqual(restored.run('continue', threading.Event())['state'], 'completed')
+        self.assertEqual(len(model.summaries), summary_count)
+        self.assertTrue(any('DECISION:' in m.get('content', '') for m in model.requests[-1]))
+
+    def test_manual_compaction_summarizes_history_without_regular_model_or_tool_request(self):
+        class SummaryModel(Model):
+            def summarize(self, messages, cancel, max_output_tokens):
+                return assistant('The task used the original source successfully.')
+        self.old_turn('old', 'detail ' * 300)
+        model = SummaryModel([])
+        loop = AgentLoop(self.journal, model)
+        result = loop.run('/compact', threading.Event())
+        self.assertEqual(result['state'], 'completed')
+        self.assertEqual(model.requests, [])
+        self.assertEqual(len(self.events('context.checkpoint')), 1)
+        self.assertEqual(self.journal.messages()[-1]['role'], 'assistant')
+
+    def test_failed_semantic_compaction_falls_back_to_local_projection(self):
+        class SummaryModel(Model):
+            def summarize(self, messages, cancel, max_output_tokens):
+                raise ModelError('model_timeout', 'timed out')
+        for i in range(10):
+            self.old_turn('old-%d' % i, 'x' * 350)
+        model = SummaryModel([assistant()])
+        loop = AgentLoop(self.journal, model, context_window=4096, max_output_tokens=512)
+        self.assertEqual(loop.run('follow up', threading.Event())['state'], 'completed')
+        self.assertEqual(self.events('context.checkpoint'), [])
+        self.assertEqual(len(self.events('context.summary_failed')), 1)
+        self.assertTrue(loop.context_status()['compacted'])
+
+    def test_compaction_can_summarize_a_large_ended_tool_result(self):
+        class SummaryModel(Model):
+            def summarize(self, messages, cancel, max_output_tokens):
+                self.summary_input = messages
+                return assistant('The command completed successfully.')
+        self.journal.append('turn.start', {'turnId': 'large'})
+        messages = [{'role': 'user', 'content': 'run once'},
+                    {'role': 'assistant', 'content': None, 'tool_calls': [
+                        {'id': 'id', 'type': 'function', 'function': {'name': 'tool', 'arguments': '{}'}}]},
+                    {'role': 'tool', 'tool_call_id': 'id', 'content': json.dumps({
+                        'stdout': 'start' + 'x' * 40000 + 'end', 'exitCode': 0})}]
+        for message in messages:
+            self.journal.append('message', {'turnId': 'large', 'message': message})
+        self.journal.append('turn.end', {'turnId': 'large', 'state': 'completed'})
+        model = SummaryModel([assistant()])
+        loop = AgentLoop(self.journal, model, context_window=4096, max_output_tokens=512)
+        self.assertEqual(loop.run('next', threading.Event())['state'], 'completed')
+        self.assertEqual(len(self.events('context.checkpoint')), 1)
+        self.assertIn('contextCompacted', model.summary_input[-1]['content'])
+        self.assertEqual(self.journal.messages()[:3], messages)
+
+    def test_manual_compaction_cancelled_before_start(self):
+        cancel = threading.Event()
+        cancel.set()
+        self.assertEqual(AgentLoop(self.journal, Model([])).run('/compact', cancel)['state'], 'cancelled')
+        self.assertEqual(self.events('context.checkpoint'), [])
+
     def test_provider_usage_calibrates_long_window_for_same_model(self):
         class Provider:
             _scheme = 'http'

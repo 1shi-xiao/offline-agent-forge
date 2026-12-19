@@ -9,7 +9,8 @@ import uuid
 
 from .errors import BackendError, ModelError
 from .context import (estimate_completion_tokens, input_budget, normalize_usage,
-                      project_context, validate_context_limits)
+                      project_context, validate_context_limits, estimate_request_tokens,
+                      latest_checkpoint, summary_batches, summary_request)
 from .stopping import RepeatReminder
 
 
@@ -117,8 +118,95 @@ class AgentLoop:
         self.journal.append("message", dict(data, message={"role": "tool", "tool_call_id": call_id, "content": content}))
         self.journal.append("tool.result", dict(data, result=result))
 
+    def _calibration(self, events):
+        route = None
+        if all(hasattr(self.model, key) for key in ('_scheme', '_host', '_port', '_path', 'model')):
+            route = hashlib.sha256(json.dumps([self.model._scheme, self.model._host, self.model._port,
+                                               self.model._path, self.model.model]).encode('utf-8')).hexdigest()
+        ratios = []
+        if route:
+            for event in reversed(events):
+                data = event['data']
+                if event['type'] != 'context.calibration' or data.get('route') != route:
+                    continue
+                ratio = data.get('ratio')
+                if type(ratio) in (int, float) and 0.1 <= ratio <= 10:
+                    ratios.append(ratio)
+                    if len(ratios) == 100:
+                        break
+        ratios.sort()
+        # Allow sustained overestimates to fall, with at most 4x raw capacity.
+        calibration = max(0.25, ratios[math.ceil(len(ratios) * .9) - 1] * 1.1) if len(ratios) >= 5 else 1.0
+        return route, ratios, calibration
+
+    def _compact_history(self, events, turn_id, cancel, calibration, manual=False):
+        if cancel.is_set():
+            raise ModelError('model_cancelled', 'Compaction cancelled')
+        summarize = getattr(self.model, 'summarize', None)
+        if not callable(summarize):
+            return 0
+        groups = summary_batches(events, turn_id, self.context_window, self.max_output_tokens,
+                                 calibration, manual)
+        previous = latest_checkpoint(events)
+        max_bytes = min(7500, int(input_budget(self.context_window, self.max_output_tokens)
+                                  / calibration) // 4 - 220)
+        if max_bytes < 128:
+            return 0
+        output_limit = min(2048, self.max_output_tokens, max(64, max_bytes // 3))
+        budget = int(input_budget(self.context_window, output_limit) / calibration)
+        count = 0
+        # Bound work per admission. A long history can be folded incrementally
+        # into checkpoints, including across application restarts.
+        for _ in range(4):
+            if not groups:
+                break
+            if cancel.is_set():
+                raise ModelError('model_cancelled', 'Compaction cancelled')
+            messages, selected = summary_request(groups, previous, budget)
+            if not selected:
+                break
+            request_id = uuid.uuid4().hex
+            self.journal.append('context.summary_started', {'turnId': turn_id, 'requestId': request_id})
+            try:
+                reply = summarize(messages, cancel, output_limit)
+                if cancel.is_set():
+                    raise ModelError('model_cancelled', 'Compaction cancelled')
+                if (not isinstance(reply, dict) or reply.get('role') != 'assistant'
+                        or reply.get('tool_calls') or reply.get('_finish_reason') == 'length'
+                        or not isinstance(reply.get('content'), str) or not reply['content'].strip()):
+                    raise ModelError('summary_invalid', 'Model did not return a complete summary')
+                summary = reply['content'].strip()
+                if len(summary.encode('utf-8')) > max_bytes:
+                    raise ModelError('summary_limit', 'Summary exceeds its context allowance')
+            except ModelError as error:
+                if cancel.is_set() or error.kind == 'model_cancelled':
+                    raise
+                self.journal.append('context.summary_failed', {'turnId': turn_id, 'requestId': request_id,
+                                    'kind': error.kind})
+                if manual:
+                    raise
+                break
+            usage = normalize_usage(reply.get('_usage'))
+            source = 'provider'
+            if usage is None:
+                source = 'estimate'
+                prompt = math.ceil(estimate_request_tokens(messages, []) * calibration)
+                completion = estimate_completion_tokens(reply)
+                usage = {'promptTokens': prompt, 'completionTokens': completion,
+                         'totalTokens': prompt + completion}
+            self.journal.append('model.usage', dict(usage, turnId=turn_id, requestId=request_id,
+                                                    source=source, purpose='compaction'))
+            previous = {'throughSeq': max(selected[-1]['sequences']), 'summary': summary,
+                        'turnId': turn_id, 'requestId': request_id,
+                        'removedTurns': len(selected)}
+            self.journal.append('context.checkpoint', previous)
+            count += len(selected)
+            groups = groups[len(selected):]
+        return count
+
     def _request(self, cancel, turn_id):
         retry_budget = None
+        summary_attempted = False
         for attempt in range(self.retries + 2):
             if cancel.is_set():
                 raise ModelError("model_cancelled", "Model request cancelled")
@@ -126,27 +214,19 @@ class AgentLoop:
             schemas = [tool.schema() for tool in self.tools.values()]
             try:
                 events = self.journal.events()
-                route = None
-                if all(hasattr(self.model, key) for key in ('_scheme', '_host', '_port', '_path', 'model')):
-                    route = hashlib.sha256(json.dumps([self.model._scheme, self.model._host, self.model._port,
-                                                       self.model._path, self.model.model]).encode('utf-8')).hexdigest()
-                ratios = []
-                if route:
-                    for event in reversed(events):
-                        data = event['data']
-                        if event['type'] != 'context.calibration' or data.get('route') != route:
-                            continue
-                        ratio = data.get('ratio')
-                        if type(ratio) in (int, float) and 0.1 <= ratio <= 10:
-                            ratios.append(ratio)
-                            if len(ratios) == 100:
-                                break
-                ratios.sort()
-                # Allow sustained overestimates to fall, with at most 4x raw capacity.
-                calibration = max(0.25, ratios[math.ceil(len(ratios) * .9) - 1] * 1.1) if len(ratios) >= 5 else 1.0
+                route, ratios, calibration = self._calibration(events)
                 messages, status, compacted = project_context(events, turn_id, self.system_prompt,
                                                              schemas, self.context_window, self.max_output_tokens,
                                                              calibration=calibration, retry_budget=retry_budget)
+                threshold = min(status['inputBudget'], int(self.context_window * .8))
+                if (not summary_attempted and (compacted or retry_budget is not None
+                                               or status['estimatedInputTokens'] >= threshold)):
+                    summary_attempted = True
+                    if self._compact_history(events, turn_id, cancel, calibration):
+                        events = self.journal.events()
+                        messages, status, compacted = project_context(
+                            events, turn_id, self.system_prompt, schemas, self.context_window,
+                            self.max_output_tokens, calibration=calibration, retry_budget=retry_budget)
                 status['calibrationSamples'] = len(ratios)
             except ModelError as error:
                 if hasattr(error, 'context_status'):
@@ -225,8 +305,30 @@ class AgentLoop:
         assistant_seq = None
         try:
             self.journal.append("turn.start", {"turnId": turn_id})
-            self.journal.append("message", {"turnId": turn_id, "message": {"role": "user", "content": text}})
-            while True:
+            manual = text.strip() == '/compact'
+            message_data = {"turnId": turn_id, "message": {"role": "user", "content": text}}
+            if manual:
+                message_data['localOnly'] = True
+            self.journal.append("message", message_data)
+            if manual:
+                events = self.journal.events()
+                _, _, calibration = self._calibration(events)
+                count = self._compact_history(events, turn_id, cancel, calibration, manual=True)
+                if cancel.is_set():
+                    raise ModelError('model_cancelled', 'Compaction cancelled')
+                schemas = [tool.schema() for tool in self.tools.values()]
+                _, status, compacted = project_context(self.journal.events(), turn_id, self.system_prompt,
+                                                        schemas, self.context_window, self.max_output_tokens,
+                                                        calibration=calibration)
+                status['calibrationSamples'] = len(self._calibration(self.journal.events())[1])
+                self._record_context(status, turn_id, uuid.uuid4().hex)
+                state = "completed"
+                detail = ('已保存 %d 个历史回合的语义摘要，原始记录完整保留。' % count if count
+                          else '当前没有可在容量内安全生成摘要的历史回合。')
+                self.journal.append('message', {'turnId': turn_id, 'localOnly': True,
+                                    'message': {'role': 'assistant', 'content': detail}})
+                stop = {'kind': 'manual_compaction', 'message': detail}
+            while not manual:
                 if cancel.is_set():
                     state = "cancelled"
                     break

@@ -82,11 +82,15 @@ class OpenAICompatibleModel:
     def complete(self, messages, tools, cancel):
         return self._run(messages, tools, cancel)
 
+    def summarize(self, messages, cancel, max_output_tokens):
+        """Use the same configured endpoint without tools or shared limit mutation."""
+        return self._run(messages, [], cancel, output_limit=max_output_tokens)
+
     def complete_stream(self, messages, tools, cancel, on_delta):
         """Deliver deltas on the caller thread; only return a complete message."""
         return self._run(messages, tools, cancel, on_delta)
 
-    def _run(self, messages, tools, cancel, on_delta=None):
+    def _run(self, messages, tools, cancel, on_delta=None, output_limit=None):
         self._check_cancel(cancel)
         deadline = time.monotonic() + self.timeout
         if not self._transport_slots.acquire(blocking=False):
@@ -98,7 +102,7 @@ class OpenAICompatibleModel:
         def transport():
             try:
                 publish = (lambda delta: results.put(('delta', delta))) if on_delta else None
-                result = self._complete(messages, tools, cancel, deadline, publish)
+                result = self._complete(messages, tools, cancel, deadline, publish, output_limit)
                 results.put((True, result))
             except ModelError as error:
                 results.put((False, error))
@@ -136,11 +140,12 @@ class OpenAICompatibleModel:
                 return result
             raise result
 
-    def _complete(self, messages, tools, cancel, deadline, publish=None):
+    def _complete(self, messages, tools, cancel, deadline, publish=None, output_limit=None):
         self._check_cancel(cancel)
         payload = {'model': self.model, 'messages': messages, 'stream': publish is not None}
-        if self.max_output_tokens is not None:
-            payload['max_tokens'] = self.max_output_tokens
+        limit = self.max_output_tokens if output_limit is None else output_limit
+        if limit is not None:
+            payload['max_tokens'] = limit
         if publish is not None:
             payload['stream_options'] = {'include_usage': True}
         if tools:
