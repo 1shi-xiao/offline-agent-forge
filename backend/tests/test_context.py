@@ -56,6 +56,26 @@ class ContextTests(unittest.TestCase):
         self.assertGreater(loop.context_status()['calibrationFactor'], 2)
         self.assertEqual(len([e for e in self.journal.events() if e['type'] == 'context.calibration']), 6)
 
+    def test_overestimates_adjust_down_only_for_latest_100_samples_on_same_route(self):
+        model = Model([assistant(), assistant(), assistant()])
+        model._scheme, model._host, model._port = 'http', 'localhost', 80
+        model._path, model.model = '/v1/chat/completions', 'first'
+        loop = AgentLoop(self.journal, model)
+        model.replies[0] = assistant(usage={'promptTokens': 200, 'completionTokens': 1, 'totalTokens': 201})
+        loop.run('x' * 400, threading.Event())
+        route = self.events('context.calibration')[0]['route']
+        for ratio in [3.0] * 20 + [0.4] * 100:
+            self.journal.append('context.calibration', {'route': route, 'ratio': ratio})
+        loop.run('next', threading.Event())
+        status = loop.context_status()
+        self.assertEqual(status['calibrationSamples'], 100)
+        self.assertAlmostEqual(status['calibrationFactor'], 0.44)
+        self.assertLess(status['estimatedInputTokens'], status['rawEstimatedInputTokens'])
+        model.model = 'second'
+        loop.run('changed', threading.Event())
+        self.assertEqual(loop.context_status()['calibrationSamples'], 0)
+        self.assertEqual(loop.context_status()['calibrationFactor'], 1.0)
+
     def test_snapshot_restores_calibration_and_resets_on_reconfigure(self):
         loop = AgentLoop(self.journal, Model([assistant()]))
         loop.run('first', threading.Event())

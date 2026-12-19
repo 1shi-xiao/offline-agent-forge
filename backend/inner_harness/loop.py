@@ -130,11 +130,20 @@ class AgentLoop:
                 if all(hasattr(self.model, key) for key in ('_scheme', '_host', '_port', '_path', 'model')):
                     route = hashlib.sha256(json.dumps([self.model._scheme, self.model._host, self.model._port,
                                                        self.model._path, self.model.model]).encode('utf-8')).hexdigest()
-                ratios = [e['data']['ratio'] for e in events if e['type'] == 'context.calibration'
-                          and e['data'].get('route') == route and isinstance(e['data'].get('ratio'), (int, float))
-                          and math.isfinite(e['data']['ratio']) and 0.1 <= e['data']['ratio'] <= 10][-100:] if route else []
+                ratios = []
+                if route:
+                    for event in reversed(events):
+                        data = event['data']
+                        if event['type'] != 'context.calibration' or data.get('route') != route:
+                            continue
+                        ratio = data.get('ratio')
+                        if type(ratio) in (int, float) and 0.1 <= ratio <= 10:
+                            ratios.append(ratio)
+                            if len(ratios) == 100:
+                                break
                 ratios.sort()
-                calibration = max(1.0, ratios[math.ceil(len(ratios) * .9) - 1] * 1.1) if len(ratios) >= 5 else 1.0
+                # Allow sustained overestimates to fall, with at most 4x raw capacity.
+                calibration = max(0.25, ratios[math.ceil(len(ratios) * .9) - 1] * 1.1) if len(ratios) >= 5 else 1.0
                 messages, status, compacted = project_context(events, turn_id, self.system_prompt,
                                                              schemas, self.context_window, self.max_output_tokens,
                                                              calibration=calibration, retry_budget=retry_budget)
