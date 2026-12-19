@@ -38,13 +38,20 @@ class AgentLoop:
                                   'inputBudget': input_budget(context_window, max_output_tokens),
                                   'estimatedInputTokens': 0, 'source': 'estimate', 'compacted': False,
                                   'compressedToolResults': 0}
-        for event in self.journal.events():
-            if event['type'] == 'model.usage':
-                self._context_snapshot['usage'] = copy.deepcopy(event['data'])
-            elif event['type'] == 'context.status' and event['data'].get('contextWindow') == context_window and event['data'].get('inputBudget') == self._context_snapshot['inputBudget']:
-                for key in ('estimatedInputTokens', 'compacted', 'compressedToolResults'):
-                    if key in event['data']:
-                        self._context_snapshot[key] = event['data'][key]
+        for event in reversed(self.journal.events()):
+            data = event['data']
+            if event['type'] == 'model.usage' and 'usage' not in self._context_snapshot:
+                self._context_snapshot['usage'] = copy.deepcopy(data)
+            elif event['type'] == 'context.status':
+                if (data.get('contextWindow') == context_window
+                        and data.get('inputBudget') == self._context_snapshot['inputBudget']):
+                    for key in ('estimatedInputTokens', 'compacted', 'compressedToolResults',
+                                'rawEstimatedInputTokens', 'calibrationFactor', 'calibrationSamples', 'breakdown'):
+                        if key in data:
+                            self._context_snapshot[key] = copy.deepcopy(data[key])
+                else:
+                    self._context_snapshot.pop('usage', None)
+                break
         self._recover()
 
     def context_status(self):
@@ -60,7 +67,8 @@ class AgentLoop:
                 self.context_window, self.max_output_tokens = context_window, max_output_tokens
                 if hasattr(self.model, 'max_output_tokens'):
                     self.model.max_output_tokens = max_output_tokens
-                self._context_snapshot.update(contextWindow=context_window, maxOutputTokens=max_output_tokens,
+                self._context_snapshot = dict(contextWindow=context_window, maxOutputTokens=max_output_tokens,
+                                              source="estimate",
                                               inputBudget=input_budget(context_window, max_output_tokens),
                                               estimatedInputTokens=0, compacted=False, compressedToolResults=0)
         finally:
@@ -68,7 +76,7 @@ class AgentLoop:
 
     def _record_context(self, status, turn_id, request_id):
         with self._context_lock:
-            self._context_snapshot.update(status)
+            self._context_snapshot = copy.deepcopy(status)
         self.journal.append('context.status', dict(status, turnId=turn_id, requestId=request_id))
 
     def _recover(self):
@@ -136,6 +144,7 @@ class AgentLoop:
                 status['calibrationSamples'] = len(ratios)
             except ModelError as error:
                 if hasattr(error, 'context_status'):
+                    error.context_status['calibrationSamples'] = len(ratios)
                     self._record_context(error.context_status, turn_id, request_id)
                 raise
             self._record_context(status, turn_id, request_id)

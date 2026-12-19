@@ -55,6 +55,16 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(loop.context_status()['calibrationSamples'], 5)
         self.assertGreater(loop.context_status()['calibrationFactor'], 2)
         self.assertEqual(len([e for e in self.journal.events() if e['type'] == 'context.calibration']), 6)
+
+    def test_snapshot_restores_calibration_and_resets_on_reconfigure(self):
+        loop = AgentLoop(self.journal, Model([assistant()]))
+        loop.run('first', threading.Event())
+        restored = AgentLoop(self.journal, Model([]))
+        self.assertEqual(restored.context_status(), loop.context_status())
+        loop.configure_context(8192, 1024)
+        for key in ('calibrationFactor', 'calibrationSamples', 'breakdown', 'rawEstimatedInputTokens', 'usage'):
+            self.assertNotIn(key, loop.context_status())
+
     def test_calibration_increases_estimate_and_reduces_effective_budget(self):
         from inner_harness.context import project_context
         args = ([], 'turn', 'short system prompt', [], 4096, 512)
