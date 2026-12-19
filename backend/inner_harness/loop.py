@@ -125,10 +125,6 @@ class AgentLoop:
             schemas = [tool.schema() for tool in self.tools.values()]
             try:
                 events = self.journal.events()
-                plans = [e for e in events if e['type'] == 'plan.updated']
-                prompt = self.system_prompt
-                if plans:
-                    prompt += '\nCurrent task plan and acceptance state: ' + json.dumps(plans[-1]['data'], ensure_ascii=False)
                 route = None
                 if all(hasattr(self.model, key) for key in ('_scheme', '_host', '_port', '_path', 'model')):
                     route = hashlib.sha256(json.dumps([self.model._scheme, self.model._host, self.model._port,
@@ -138,7 +134,7 @@ class AgentLoop:
                           and math.isfinite(e['data']['ratio']) and 0.1 <= e['data']['ratio'] <= 10][-100:] if route else []
                 ratios.sort()
                 calibration = max(1.0, ratios[math.ceil(len(ratios) * .9) - 1] * 1.1) if len(ratios) >= 5 else 1.0
-                messages, status, compacted = project_context(events, turn_id, prompt,
+                messages, status, compacted = project_context(events, turn_id, self.system_prompt,
                                                              schemas, self.context_window, self.max_output_tokens,
                                                              calibration=calibration)
                 status['calibrationSamples'] = len(ratios)

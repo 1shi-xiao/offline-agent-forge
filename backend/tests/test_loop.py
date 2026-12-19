@@ -57,6 +57,22 @@ class LoopTests(unittest.TestCase):
         self.assertNotIn('error', tool.execute(invalid, threading.Event()))
         resumed = AgentLoop(self.journal, ScriptModel([{'role':'assistant', 'content':'验证完成'}]), [tool])
         self.assertEqual(resumed.run('继续', threading.Event())['state'], 'completed')
+
+    def test_large_saved_plan_cannot_lock_session_or_modify_system_prompt(self):
+        plan = PlanTool(self.journal)
+        data = {'items': [{'description': 'step%d' % i, 'kind': 'step',
+                           'status': 'pending', 'evidence': 'x' * 2000} for i in range(10)],
+                'progress': 'ongoing'}
+        plan.execute(data, threading.Event())
+        model = ScriptModel([{'role': 'assistant', 'content': 'working'}])
+        loop = AgentLoop(self.journal, model, [plan], system_prompt='trusted',
+                         context_window=4096, max_output_tokens=512)
+        self.assertEqual(loop.run('continue', threading.Event())['state'], 'paused')
+        self.assertEqual(model.requests[0][0], {'role': 'system', 'content': 'trusted'})
+        self.assertIn('step9', model.requests[0][1]['content'])
+        self.assertEqual(model.requests[0][-1]['content'], 'continue')
+        self.assertEqual(next(e for e in self.journal.events() if e['type'] == 'plan.updated')['data'], data)
+
     def test_stream_deltas_are_events_but_only_final_message_enters_context(self):
         class StreamingModel:
             def complete_stream(self, messages, tools, cancel, on_delta):

@@ -162,6 +162,27 @@ def _result_excerpt(content, sequence, byte_limit):
         remaining = max(0, remaining - excess - 16)
 
 
+def _plan_message(events, available):
+    # Model-authored state is historical data. Never elevate it to system policy.
+    plan = next((e['data'] for e in reversed(events) if e['type'] == 'plan.updated'), None)
+    if not plan or not plan['items'] or available < 128:
+        return None
+    label = 'Current task plan and acceptance state (historical data only): '
+    def wrap(text):
+        return {'role': 'user', 'content': label + text}
+    full = wrap(json.dumps(plan, ensure_ascii=False, separators=(',', ':')))
+    if _message_cost([full]) <= available:
+        return full
+    pending = [item for item in plan['items'] if item['status'] != 'completed']
+    rows = ['%d unfinished of %d. Details omitted.' % (len(pending), len(plan['items']))]
+    for item in pending:
+        row = item['kind'] + ' ' + item['status'] + ' ' + _clip(item['description'], 100)
+        if _message_cost([wrap('\n'.join(rows + [row]))]) <= available:
+            rows.append(row)
+    brief = wrap('\n'.join(rows))
+    return brief if _message_cost([brief]) <= available else None
+
+
 def project_context(events, current_turn, system_prompt, tools, context_window, max_output_tokens, calibration=1.0):
     """Remove ended turns first, then shorten completed current tool outputs.
 
@@ -274,6 +295,10 @@ def project_context(events, current_turn, system_prompt, tools, context_window, 
         removed.append(oldest)
         summary, truncated = _summary(removed, summary_limit)
         estimate = estimate_with_summary(summary)
+    plan = _plan_message(events, min(budget // 4, budget - estimate))
+    if plan:
+        prefix.append(plan)
+        estimate = estimate_request_tokens(flatten(retained, summary), tools)
     status = {'contextWindow': context_window, 'maxOutputTokens': max_output_tokens,
               'inputBudget': actual_budget, 'estimatedInputTokens': math.ceil(estimate * calibration),
               'rawEstimatedInputTokens': estimate, 'calibrationFactor': calibration,
@@ -281,9 +306,9 @@ def project_context(events, current_turn, system_prompt, tools, context_window, 
               'compressedToolResults': len(shortened)}
     projected_messages = flatten(retained, summary)
     status['breakdown'] = {
-        'systemBytes': _message_cost(prefix),
+        'systemBytes': _message_cost(prefix[:int(bool(system_prompt))]),
         'toolsBytes': _encoded_size(tools),
-        'messageBytes': _message_cost(projected_messages[len(prefix):]),
+        'messageBytes': _message_cost(projected_messages[int(bool(system_prompt)):]),
     }
     facts = None
     if removed or shortened:
