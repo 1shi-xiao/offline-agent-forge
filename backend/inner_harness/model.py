@@ -180,6 +180,20 @@ class OpenAICompatibleModel:
             response_holder.append(response)
             self._check_cancel(cancel)
             if response.status != 200:
+                if response.status in (400, 413, 422):
+                    # Only a structured error code can trigger a smaller retry.
+                    # Never retain or echo the service's error text.
+                    limit = min(16384, self.max_response_bytes)
+                    try:
+                        self._set_timeout(connection, response, deadline)
+                        raw = response.read(limit + 1)
+                        data = json.loads(raw.decode('utf-8')) if len(raw) <= limit else None
+                        error = data.get('error') if isinstance(data, dict) else None
+                    except (ValueError, OSError, http.client.HTTPException, RecursionError):
+                        error = None
+                    self._check_cancel(cancel)
+                    if isinstance(error, dict) and error.get('code') == 'context_length_exceeded':
+                        raise ModelError('provider_context_limit', 'Model rejected the context length.')
                 raise ModelError('model_http_error', 'Model HTTP status %d' % response.status,
                                  response.status == 429 or 500 <= response.status <= 599)
             streaming = publish is not None and response.getheader('Content-Type', '').split(';')[0].strip().lower() == 'text/event-stream'

@@ -183,7 +183,7 @@ def _plan_message(events, available):
     return brief if _message_cost([brief]) <= available else None
 
 
-def project_context(events, current_turn, system_prompt, tools, context_window, max_output_tokens, calibration=1.0):
+def project_context(events, current_turn, system_prompt, tools, context_window, max_output_tokens, calibration=1.0, retry_budget=None):
     """Remove ended turns first, then shorten completed current tool outputs.
 
     Even an unusually large latest ended turn may be summarized to let a short
@@ -192,7 +192,7 @@ def project_context(events, current_turn, system_prompt, tools, context_window, 
     a chain whose boundary is unknown.
     """
     actual_budget = input_budget(context_window, max_output_tokens)
-    budget = int(actual_budget / calibration)
+    budget = int((actual_budget if retry_budget is None else min(actual_budget, retry_budget)) / calibration)
     ended = {e['data'].get('turnId') for e in events if e['type'] == 'turn.end'}
     groups, by_turn = [], {}
     for event in events:

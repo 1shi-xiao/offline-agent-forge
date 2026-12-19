@@ -65,6 +65,17 @@ class ModelTests(unittest.TestCase):
         return OpenAICompatibleModel(self.url, 'fixture', **kwargs).complete(
             [{'role': 'user', 'content': '中文任务'}], [], threading.Event())
 
+    def test_only_structured_context_errors_allow_compaction(self):
+        self.server.code = 400
+        for code, expected in [('context_length_exceeded', 'provider_context_limit'),
+                               ('invalid_request', 'model_http_error')]:
+            self.server.payload = json.dumps({'error': {'code': code,
+                'message': 'context_length_exceeded private-text'}}).encode()
+            with self.assertRaises(ModelError) as exc:
+                self.call()
+            self.assertEqual(exc.exception.kind, expected)
+            self.assertNotIn('private-text', str(exc.exception))
+
     def test_real_request_is_utf8_nonstream_and_key_only_in_header(self):
         tools = [{'type': 'function', 'function': {'name': 'execute_python', 'parameters': {'type': 'object'}}}]
         result = OpenAICompatibleModel(self.url, 'fixture', api_key='secret-test').complete(

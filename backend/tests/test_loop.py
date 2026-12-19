@@ -73,6 +73,18 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(model.requests[0][-1]['content'], 'continue')
         self.assertEqual(next(e for e in self.journal.events() if e['type'] == 'plan.updated')['data'], data)
 
+    def test_confirmed_overflow_retries_once_without_replaying_tool(self):
+        tool = EchoTool()
+        overflow = ModelError('provider_context_limit', 'too long')
+        model = ScriptModel([call_reply(arguments=json.dumps({'value': 'x' * 5000})),
+                             overflow, overflow, {'role': 'assistant', 'content': 'unexpected'}])
+        loop = AgentLoop(self.journal, model, [tool], retries=0)
+        self.assertEqual(loop.run('do once', threading.Event())['state'], 'failed')
+        self.assertEqual(len(model.requests), 3)
+        self.assertEqual(len(tool.calls), 1)
+        self.assertEqual(model.requests[1][:-1], model.requests[2][:-1])
+        self.assertLess(len(model.requests[2][-1]['content']), len(model.requests[1][-1]['content']))
+
     def test_stream_deltas_are_events_but_only_final_message_enters_context(self):
         class StreamingModel:
             def complete_stream(self, messages, tools, cancel, on_delta):

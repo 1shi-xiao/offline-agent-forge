@@ -118,7 +118,8 @@ class AgentLoop:
         self.journal.append("tool.result", dict(data, result=result))
 
     def _request(self, cancel, turn_id):
-        for attempt in range(self.retries + 1):
+        retry_budget = None
+        for attempt in range(self.retries + 2):
             if cancel.is_set():
                 raise ModelError("model_cancelled", "Model request cancelled")
             request_id = uuid.uuid4().hex
@@ -136,7 +137,7 @@ class AgentLoop:
                 calibration = max(1.0, ratios[math.ceil(len(ratios) * .9) - 1] * 1.1) if len(ratios) >= 5 else 1.0
                 messages, status, compacted = project_context(events, turn_id, self.system_prompt,
                                                              schemas, self.context_window, self.max_output_tokens,
-                                                             calibration=calibration)
+                                                             calibration=calibration, retry_budget=retry_budget)
                 status['calibrationSamples'] = len(ratios)
             except ModelError as error:
                 if hasattr(error, 'context_status'):
@@ -190,7 +191,13 @@ class AgentLoop:
                     self._context_snapshot['usage'] = copy.deepcopy(usage)
                 return result
             except ModelError as error:
-                if not error.retryable or attempt >= self.retries or cancel.is_set():
+                if (error.kind == 'provider_context_limit' and retry_budget is None
+                        and not cancel.is_set()):
+                    retry_budget = status['estimatedInputTokens'] * 3 // 4
+                    self.journal.append('model.retry', {'turnId': turn_id, 'kind': error.kind,
+                                        'attempt': attempt + 1, 'retryBudget': retry_budget})
+                    continue
+                if not error.retryable or attempt >= self.retries + int(retry_budget is not None) or cancel.is_set():
                     raise
                 self.journal.append("model.retry", {"turnId": turn_id, "kind": error.kind, "attempt": attempt + 1})
                 if cancel.wait(self.retry_delay * (attempt + 1)):
