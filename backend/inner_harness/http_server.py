@@ -144,7 +144,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._error(BackendError('not_found', 'Resource not found', 404))
         except (UnicodeError, ValueError):
             self._error(BackendError('invalid_request', 'Invalid request', 400))
-        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
             pass
         except Exception:
             self._error(BackendError('internal_error', 'Internal server error', 500))

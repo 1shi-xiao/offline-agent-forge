@@ -315,7 +315,7 @@ class AppHandler(_Handler):
                 self.wfile.write(data)
         except BackendError as error:
             self._error(error)
-        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
             pass
         except Exception:
             self._error(BackendError('internal_error', 'Local application failed', 500))

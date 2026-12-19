@@ -18,6 +18,22 @@ spec.loader.exec_module(app)
 
 
 class SettingsTests(unittest.TestCase):
+    def test_aborted_response_never_sends_a_second_error(self):
+        for path in ('/health', '/v1/settings'):
+            handler = object.__new__(app.AppHandler)
+            handler.path = path
+            handler.command = 'GET' if path == '/health' else 'POST'
+            handler._authenticate = mock.Mock()
+            handler.server = mock.MagicMock()
+            handler.server.service = mock.Mock(spec=app.FirstRunHost)
+            handler._body = mock.Mock(return_value={})
+            handler._json = mock.Mock(side_effect=ConnectionAbortedError())
+            handler._error = mock.Mock()
+            handler._dispatch()
+            handler._json.assert_called_once()
+            handler._error.assert_not_called()
+
+
     def test_first_setup_separates_credential_and_has_no_default_external_service(self):
         with tempfile.TemporaryDirectory() as directory:
             data = Path(directory)
