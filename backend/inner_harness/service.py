@@ -89,13 +89,15 @@ class AgentService:
         if self._closed:
             raise BackendError("service_closed", "Service is shutting down", 503)
 
-    def _task_tools(self, workspace):
+    def _task_tools(self, workspace, journal):
+        from .tools import PlanTool
+        tools = [PlanTool(journal)]
         if not self.allow_code:
-            return []
+            return tools
         from .tools import PythonTool, ShellTool
         limits = self.config.get('limits', {})
         args = (self.executor, workspace, limits.get('tool_timeout', 20), limits.get('output_limit', 32768))
-        tools = [PythonTool(*args)]
+        tools.append(PythonTool(*args))
         if (self.config.get('allow_shell_execution') is True
                 and getattr(self.executor, 'sandbox_mode', 'off') != 'off'
                 and callable(getattr(self.executor, 'execute_shell', None))):
@@ -122,7 +124,7 @@ class AgentService:
             workspace = directory / "workspace"
         journal = Journal(directory, session_id)
         try:
-            tools = self._task_tools(workspace)
+            tools = self._task_tools(workspace, journal)
             prompt = "You are a local office agent. Use only installed capabilities. Never install dependencies. Missing modules must be reported."
             prompt += '\nExecution policy: ' + json.dumps(self.execution_capability(), ensure_ascii=False)
             if self.runtime:
@@ -247,7 +249,7 @@ class AgentService:
                 loop.stream = self.config.get('stream', False)
                 loop.configure_context(self.config.get('context_window', 32768),
                                        self.config.get('max_output_tokens', 4096))
-                loop.tools = {tool.name: tool for tool in self._task_tools(item['workspace'])}
+                loop.tools = {tool.name: tool for tool in self._task_tools(item['workspace'], item['journal'])}
                 # Keep workspace instructions, refresh observed runtime.
                 base = loop.system_prompt.split('\nExecution policy:')[0].split('\nObserved runtime:')[0].split('\nWorking directory:')[0]
                 base += '\nExecution policy: ' + json.dumps(self.execution_capability(), ensure_ascii=False)

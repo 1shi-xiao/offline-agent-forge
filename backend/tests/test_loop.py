@@ -8,6 +8,7 @@ from pathlib import Path
 from inner_harness.errors import ModelError
 from inner_harness.journal import Journal
 from inner_harness.loop import AgentLoop
+from inner_harness.tools import PlanTool
 
 
 class ScriptModel:
@@ -42,6 +43,20 @@ def call_reply(call_id="call-a", arguments='{"value":"中文"}', name="echo"):
 
 
 class LoopTests(unittest.TestCase):
+    def test_plan_gate_persists_and_completed_acceptance_requires_evidence(self):
+        tool = PlanTool(self.journal)
+        incomplete = {'items': [{'description': '检查结果', 'kind': 'acceptance', 'status': 'pending'}], 'progress': '正在处理'}
+        model = ScriptModel([call_reply(name='update_plan', arguments=json.dumps(incomplete)),
+                             {'role': 'assistant', 'content': '已处理'}])
+        loop = AgentLoop(self.journal, model, [tool])
+        self.assertEqual(loop.run('开始', threading.Event())['state'], 'paused')
+        self.assertIn('Current task plan', model.requests[-1][0]['content'])
+        invalid = {'items': [{'description': '检查结果', 'kind': 'acceptance', 'status': 'completed'}], 'progress': ''}
+        self.assertIn('error', tool.execute(invalid, threading.Event()))
+        invalid['items'][0]['evidence'] = '测试通过'
+        self.assertNotIn('error', tool.execute(invalid, threading.Event()))
+        resumed = AgentLoop(self.journal, ScriptModel([{'role':'assistant', 'content':'验证完成'}]), [tool])
+        self.assertEqual(resumed.run('继续', threading.Event())['state'], 'completed')
     def test_stream_deltas_are_events_but_only_final_message_enters_context(self):
         class StreamingModel:
             def complete_stream(self, messages, tools, cancel, on_delta):

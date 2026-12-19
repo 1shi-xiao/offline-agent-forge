@@ -4,7 +4,7 @@ import json
 
 
 class RepeatReminder:
-    """Per-user-turn exact-call chain, independently implemented from DSH's idea."""
+    """Track consecutive identical calls within a user turn."""
     def __init__(self):
         self._key = None
         self._count = 0

@@ -1,6 +1,8 @@
 """Independent model/tool loop, with explicit endings and advisory repetition."""
 import copy
+import hashlib
 import json
+import math
 import threading
 import time
 import uuid
@@ -114,8 +116,24 @@ class AgentLoop:
             request_id = uuid.uuid4().hex
             schemas = [tool.schema() for tool in self.tools.values()]
             try:
-                messages, status, compacted = project_context(self.journal.events(), turn_id, self.system_prompt,
-                                                             schemas, self.context_window, self.max_output_tokens)
+                events = self.journal.events()
+                plans = [e for e in events if e['type'] == 'plan.updated']
+                prompt = self.system_prompt
+                if plans:
+                    prompt += '\nCurrent task plan and acceptance state: ' + json.dumps(plans[-1]['data'], ensure_ascii=False)
+                route = None
+                if all(hasattr(self.model, key) for key in ('_scheme', '_host', '_port', '_path', 'model')):
+                    route = hashlib.sha256(json.dumps([self.model._scheme, self.model._host, self.model._port,
+                                                       self.model._path, self.model.model]).encode('utf-8')).hexdigest()
+                ratios = [e['data']['ratio'] for e in events if e['type'] == 'context.calibration'
+                          and e['data'].get('route') == route and isinstance(e['data'].get('ratio'), (int, float))
+                          and math.isfinite(e['data']['ratio']) and 0.1 <= e['data']['ratio'] <= 10][-100:] if route else []
+                ratios.sort()
+                calibration = max(1.0, ratios[math.ceil(len(ratios) * .9) - 1] * 1.1) if len(ratios) >= 5 else 1.0
+                messages, status, compacted = project_context(events, turn_id, prompt,
+                                                             schemas, self.context_window, self.max_output_tokens,
+                                                             calibration=calibration)
+                status['calibrationSamples'] = len(ratios)
             except ModelError as error:
                 if hasattr(error, 'context_status'):
                     self._record_context(error.context_status, turn_id, request_id)
@@ -151,6 +169,11 @@ class AgentLoop:
                 result = copy.deepcopy(result)
                 usage = normalize_usage(result.pop('_usage', None))
                 source = 'provider'
+                if usage is not None and route and status['rawEstimatedInputTokens'] >= 256 and usage['promptTokens'] > 0:
+                    ratio = usage['promptTokens'] / status['rawEstimatedInputTokens']
+                    if 0.1 <= ratio <= 10:
+                        self.journal.append('context.calibration', {'route': route, 'ratio': ratio,
+                                            'requestId': request_id, 'turnId': turn_id})
                 if usage is None:
                     source = 'estimate'
                     completion = estimate_completion_tokens(result)
@@ -230,7 +253,15 @@ class AgentLoop:
                 assistant_seq = event["seq"]
                 pending = list(calls)
                 if not calls:
-                    state = "completed"
+                    plans = [e for e in self.journal.events() if e['type'] == 'plan.updated']
+                    outstanding = ([item for item in plans[-1]['data']['items']
+                                    if item['status'] != 'completed'] if plans else [])
+                    if outstanding:
+                        state = 'paused'
+                        stop = {'kind': 'plan_incomplete',
+                                'message': '计划或验收尚有未完成项。本轮已暂停，可继续完成、更新计划或说明阻碍。'}
+                    else:
+                        state = "completed"
                     break
                 calls_count += len(calls)
                 reminders = []

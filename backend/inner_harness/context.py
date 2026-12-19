@@ -5,6 +5,7 @@ is a conservative estimate, not a provider tokenizer or a billing measurement.
 """
 import copy
 import json
+import math
 
 from .errors import ModelError
 
@@ -161,7 +162,7 @@ def _result_excerpt(content, sequence, byte_limit):
         remaining = max(0, remaining - excess - 16)
 
 
-def project_context(events, current_turn, system_prompt, tools, context_window, max_output_tokens):
+def project_context(events, current_turn, system_prompt, tools, context_window, max_output_tokens, calibration=1.0):
     """Remove ended turns first, then shorten completed current tool outputs.
 
     Even an unusually large latest ended turn may be summarized to let a short
@@ -169,7 +170,8 @@ def project_context(events, current_turn, system_prompt, tools, context_window, 
     Legacy messages without a turn ID remain mandatory rather than risk splitting
     a chain whose boundary is unknown.
     """
-    budget = input_budget(context_window, max_output_tokens)
+    actual_budget = input_budget(context_window, max_output_tokens)
+    budget = int(actual_budget / calibration)
     ended = {e['data'].get('turnId') for e in events if e['type'] == 'turn.end'}
     groups, by_turn = [], {}
     for event in events:
@@ -259,7 +261,8 @@ def project_context(events, current_turn, system_prompt, tools, context_window, 
             if estimate <= budget:
                 break
             status = {'contextWindow': context_window, 'maxOutputTokens': max_output_tokens,
-                      'inputBudget': budget, 'estimatedInputTokens': estimate,
+                      'inputBudget': actual_budget, 'estimatedInputTokens': math.ceil(estimate * calibration),
+                      'rawEstimatedInputTokens': estimate, 'calibrationFactor': calibration,
                       'source': 'estimate', 'compacted': bool(removed or shortened),
                       'compressedToolResults': len(shortened)}
             error = ModelError('context_limit', 'Current instructions, tool arguments and required execution status still exceed the configured context after compaction; use a shorter task or read source documents in sections. Set the window to the actual model-service limit.', False)
@@ -272,9 +275,16 @@ def project_context(events, current_turn, system_prompt, tools, context_window, 
         summary, truncated = _summary(removed, summary_limit)
         estimate = estimate_with_summary(summary)
     status = {'contextWindow': context_window, 'maxOutputTokens': max_output_tokens,
-              'inputBudget': budget, 'estimatedInputTokens': estimate,
+              'inputBudget': actual_budget, 'estimatedInputTokens': math.ceil(estimate * calibration),
+              'rawEstimatedInputTokens': estimate, 'calibrationFactor': calibration,
               'source': 'estimate', 'compacted': bool(removed or shortened),
               'compressedToolResults': len(shortened)}
+    projected_messages = flatten(retained, summary)
+    status['breakdown'] = {
+        'systemBytes': _message_cost(prefix),
+        'toolsBytes': _encoded_size(tools),
+        'messageBytes': _message_cost(projected_messages[len(prefix):]),
+    }
     facts = None
     if removed or shortened:
         facts = {'summary': summary or TOOL_NOTICE, 'removedTurns': len(removed),
@@ -282,4 +292,4 @@ def project_context(events, current_turn, system_prompt, tools, context_window, 
                  'retainedTurns': len(retained), 'summaryTruncated': truncated,
                  'detailsMayBeLost': True, 'originalJournalPreserved': True,
                  'compressedToolResults': len(shortened), 'toolResults': shortened}
-    return flatten(retained, summary), status, facts
+    return projected_messages, status, facts

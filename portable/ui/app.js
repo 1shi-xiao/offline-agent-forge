@@ -284,6 +284,17 @@
     else if (event.type === 'model.usage') { title = '模型用量'; detail = '输入 ' + data.promptTokens + ' · 输出 ' + data.completionTokens + ' · 合计 ' + data.totalTokens + ' tokens' + (data.source === 'provider' ? '（服务端实报）' : '（本地估算）'); }
     else if (event.type === 'context.compacted') { title = '上下文已压缩'; detail = '较早历史转为有界摘要，原始记录保留；摘要可能遗漏细节。'; }
     else if (event.type === 'agent.reminder') { title = '重复调用提醒'; detail = bounded(data.text,1800); }
+    else if (event.type === 'plan.updated') {
+      title = '计划与验收';
+      detail = bounded(data.progress || '',2000);
+      if (Array.isArray(data.items)) {
+        output = data.items.map(function (item) {
+          var status = {pending:'待处理',in_progress:'进行中',completed:'已完成'}[item.status] || item.status;
+          return '[' + status + '] ' + (item.kind === 'acceptance' ? '验收 · ' : '') + item.description +
+            (item.evidence ? '\n  依据：' + item.evidence : '');
+        }).join('\n');
+      }
+    }
     else if (event.type === 'tool.result') {
       var result = data.result || {};
       failure = !!result.error || !!result.errorKind || (typeof result.exitCode === 'number' && result.exitCode !== 0);
@@ -312,7 +323,9 @@
   function renderContext(value) {
     if (!value || typeof value.contextWindow !== 'number' || typeof value.inputBudget !== 'number') { return; }
     var input = typeof value.estimatedInputTokens === 'number' ? value.estimatedInputTokens : 0;
-    text('context-budget','窗口 ' + value.contextWindow + ' · 输入容量 ' + value.inputBudget + ' · 当前估算 ' + input + ' tokens');
+    var calibration = typeof value.calibrationFactor === 'number'
+      ? ' · 校准系数 ' + value.calibrationFactor.toFixed(2) + '（' + (value.calibrationSamples || 0) + ' 次样本）' : '';
+    text('context-budget','窗口 ' + value.contextWindow + ' · 输入容量 ' + value.inputBudget + ' · 当前估算 ' + input + ' tokens' + calibration);
   }
   function renderUsage(value) {
     if (!value || typeof value.promptTokens !== 'number' || typeof value.completionTokens !== 'number' || typeof value.totalTokens !== 'number') { return; }

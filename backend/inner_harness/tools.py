@@ -2,6 +2,50 @@ from pathlib import Path
 from .executor import SHELL_TOOL_NAME
 
 
+class PlanTool:
+    name = 'update_plan'
+
+    def __init__(self, journal):
+        self.journal = journal
+
+    def schema(self):
+        return {'type': 'function', 'function': {
+            'name': self.name,
+            'description': 'Replace the task plan and acceptance checks for multi-step work. Record evidence for completed acceptance. An empty list clears the plan.',
+            'parameters': {'type': 'object', 'properties': {
+                'items': {'type': 'array', 'maxItems': 40, 'items': {
+                    'type': 'object', 'properties': {
+                        'description': {'type': 'string'},
+                        'kind': {'type': 'string', 'enum': ['step', 'acceptance']},
+                        'status': {'type': 'string', 'enum': ['pending', 'in_progress', 'completed']},
+                        'evidence': {'type': 'string'}},
+                    'required': ['description', 'kind', 'status'], 'additionalProperties': False}},
+                'progress': {'type': 'string'}},
+                'required': ['items', 'progress'], 'additionalProperties': False}}}
+
+    def execute(self, arguments, cancel):
+        items, progress = arguments.get('items'), arguments.get('progress')
+        if (set(arguments) != {'items', 'progress'} or not isinstance(items, list)
+                or len(items) > 40 or not isinstance(progress, str) or len(progress) > 2000):
+            return {'error': {'kind': 'invalid_arguments', 'message': 'Invalid plan or progress'}}
+        descriptions = set()
+        for item in items:
+            if (not isinstance(item, dict) or set(item) - {'description', 'kind', 'status', 'evidence'}
+                    or not isinstance(item.get('description'), str) or not item['description'].strip()
+                    or len(item['description']) > 500 or item.get('kind') not in ('step', 'acceptance')
+                    or item.get('status') not in ('pending', 'in_progress', 'completed')
+                    or not isinstance(item.get('evidence', ''), str) or len(item.get('evidence', '')) > 2000
+                    or (item['kind'] == 'acceptance' and item['status'] == 'completed'
+                        and not item.get('evidence', '').strip())
+                    or item['description'].strip() in descriptions):
+                return {'error': {'kind': 'invalid_arguments', 'message': 'Invalid or duplicate plan item, or completed acceptance lacks evidence'}}
+            descriptions.add(item['description'].strip())
+        if cancel.is_set():
+            return {'error': {'kind': 'cancelled', 'message': 'Plan update cancelled'}}
+        self.journal.append('plan.updated', {'items': items, 'progress': progress})
+        return {'items': items, 'progress': progress}
+
+
 class PythonTool:
     name = "execute_python"
 

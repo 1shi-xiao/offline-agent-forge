@@ -1,7 +1,7 @@
 # Windows write-restriction runner
 
-This implements the partial WRITE_RESTRICTED/Low-integrity scheme adapted from
-DeepSeek harness commit `d743267388641bc76f17c45ce8b4c231aed1d32c`.
+This runner combines WRITE_RESTRICTED tokens with Low integrity.
+See [third-party notices](../../docs/THIRD_PARTY_NOTICES.md) for attribution.
 Preserve `LICENSE.deepseek` beside redistributed binaries. It is not a complete
 hostile-code container. Reads, network, desktop, devices and ambient Everyone or
 logon-SID permissions remain outside this boundary. Hard links alias objects:
@@ -102,7 +102,7 @@ a writable workspace (unless read-only), private temp, a PID namespace,
 No bubblewrap is bundled or downloaded at runtime. Missing/blocked bubblewrap
 returns sandbox_unavailable. Exact Linux distribution qualification is pending.
 
-Run scratch-only tests with a normal user token (Codex's own restricted tool
+Run scratch-only tests with a normal user token (a restricted
 token may lack ACL rights): `PYTHONPATH=backend python -m unittest
 backend.tests.test_sandbox -v`. `acceptance.py REPORT_PATH` also tests docx/lxml
 and records OS, Python, token elevation and detailed results. It may be run with

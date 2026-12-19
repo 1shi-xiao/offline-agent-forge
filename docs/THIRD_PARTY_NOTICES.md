@@ -4,7 +4,7 @@
 
 ## DeepSeek Harness
 
-Agent 后端参考 DeepSeek Harness 的循环、工具与执行语义。Windows 原生写入限制执行器的令牌/ACL 设计改编自固定上游版本 `d743267388641bc76f17c45ce8b4c231aed1d32c`，其 MIT 许可及版权声明保存在 [LICENSE.deepseek](../native/sandbox/LICENSE.deepseek)，再分发相关代码或二进制时须保留。
+Windows 原生写入限制执行器的令牌/ACL 设计改编自固定上游版本 `d743267388641bc76f17c45ce8b4c231aed1d32c`，其 MIT 许可及版权声明保存在 [LICENSE.deepseek](../native/sandbox/LICENSE.deepseek)，再分发相关代码或二进制时须保留。
 
 上游项目：<https://github.com/deepseek-ai/deepseek-harness>。本项目不代表上游官方发行版。
 

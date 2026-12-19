@@ -85,7 +85,7 @@ def _protected_roots(executor):
 
 def _sid(value):
     words = struct.unpack('<8I', hashlib.sha256(value.encode('utf-8')).digest())
-    # Non-unique authority, as in DSH. S-1-15-3 is reserved AppContainer capability
+    # Non-unique authority. S-1-15-3 is reserved AppContainer capability
     # space and newer kernels reject those SIDs in CreateRestrictedToken.
     return 'S-1-4-' + '-'.join(str(word) for word in words)
 

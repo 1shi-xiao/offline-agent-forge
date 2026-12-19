@@ -33,6 +33,37 @@ def assistant(text='done', usage=None):
 
 
 class ContextTests(unittest.TestCase):
+    def test_provider_usage_calibrates_long_window_for_same_model(self):
+        class Provider:
+            _scheme = 'http'
+            _host = 'example.test'
+            _port = 80
+            _path = '/v1/chat/completions'
+            model = 'fixture'
+
+            def complete(self, messages, tools, cancel):
+                from inner_harness.context import estimate_request_tokens
+                estimated = estimate_request_tokens(messages, tools)
+                return {'role': 'assistant', 'content': 'ok',
+                        '_usage': {'promptTokens': estimated * 2,
+                                   'completionTokens': 1, 'totalTokens': estimated * 2 + 1}}
+
+        from inner_harness.loop import AgentLoop
+        loop = AgentLoop(self.journal, Provider(), context_window=32768, max_output_tokens=512)
+        for _ in range(6):
+            self.assertEqual(loop.run('任务' * 100, threading.Event())['state'], 'completed')
+        self.assertEqual(loop.context_status()['calibrationSamples'], 5)
+        self.assertGreater(loop.context_status()['calibrationFactor'], 2)
+        self.assertEqual(len([e for e in self.journal.events() if e['type'] == 'context.calibration']), 6)
+    def test_calibration_increases_estimate_and_reduces_effective_budget(self):
+        from inner_harness.context import project_context
+        args = ([], 'turn', 'short system prompt', [], 4096, 512)
+        _, baseline, _ = project_context(*args)
+        _, calibrated, _ = project_context(*args, calibration=1.5)
+        self.assertEqual(calibrated['inputBudget'], baseline['inputBudget'])
+        self.assertGreater(calibrated['estimatedInputTokens'], baseline['estimatedInputTokens'])
+        self.assertEqual(calibrated['rawEstimatedInputTokens'], baseline['estimatedInputTokens'])
+        self.assertIn('systemBytes', calibrated['breakdown'])
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.journal = Journal(Path(self.temp.name), 'context')
