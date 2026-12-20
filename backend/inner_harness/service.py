@@ -13,6 +13,7 @@ from .errors import BackendError
 from .context import CalibrationStore
 from .journal import Journal
 from .loop import AgentLoop
+from .skills import SkillLibrary
 from .platforms.file_lock import acquire_writer_lock
 from .task_catalog import TaskCatalog, check_storage_path, utc_now, validate_metadata
 
@@ -27,6 +28,7 @@ class AgentService:
         self._lock = threading.RLock()
         self._sessions = {}
         self._catalog = TaskCatalog(self.root)
+        self._skills = SkillLibrary(self.root / ".skills")
         self._calibration_store = CalibrationStore(self.root / ".model-calibration.sqlite3")
         self._closed = False
         self._slots = threading.BoundedSemaphore(2)
@@ -92,8 +94,8 @@ class AgentService:
             raise BackendError("service_closed", "Service is shutting down", 503)
 
     def _task_tools(self, workspace, journal):
-        from .tools import PlanTool
-        tools = [PlanTool(journal)]
+        from .tools import PlanTool, SkillTool
+        tools = [PlanTool(journal), SkillTool(self._skills)]
         if not self.allow_code:
             return tools
         from .tools import PythonTool, ShellTool, WorkspaceFileTool
@@ -162,6 +164,26 @@ class AgentService:
                 del self._sessions[session_id]
                 return
         raise BackendError('service_busy', 'All cached tasks are executing', 409)
+
+    def list_skills(self):
+        with self._lock:
+            self._require_open()
+            return self._skills.catalog()
+
+    def read_skill(self, name):
+        with self._lock:
+            self._require_open()
+            return self._skills.get(name)
+
+    def save_skill(self, value):
+        with self._lock:
+            self._require_open()
+            return self._skills.save(value)
+
+    def delete_skill(self, name):
+        with self._lock:
+            self._require_open()
+            return self._skills.delete(name)
 
     def list_sessions(self, view='active', q='', offset=0, limit=50):
         with self._lock:
@@ -301,6 +323,9 @@ class AgentService:
                 if os.path.normcase(str(Path(workspace).resolve())) != os.path.normcase(str(item['workspace'].resolve())):
                     raise BackendError('workspace_changed', 'Task folder changed; review the current folder before sending again', 409)
             self.validate_workspace(str(item['workspace']))
+            expanded, skill_name = self._skills.expand(text)
+            if not expanded.strip() or len(expanded.encode('utf-8')) > 256 * 1024:
+                raise BackendError('invalid_input', 'Expanded skill request exceeds the input limit')
             if not self._slots.acquire(False):
                 raise BackendError("service_busy","Prototype execution slots are full",429)
             turn_id, cancel = uuid.uuid4().hex, threading.Event()
@@ -313,7 +338,8 @@ class AgentService:
 
             def work():
                 try:
-                    result = item["loop"].run(text,cancel,turn_id)
+                    result = item["loop"].run(expanded, cancel, turn_id,
+                                              display_text=text if skill_name else None, skill_name=skill_name)
                 except Exception:
                     result = {"state":"failed","error":{"kind":"infrastructure_error","message":"Session execution failed"}}
                 finally:

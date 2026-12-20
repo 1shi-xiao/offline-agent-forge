@@ -12,6 +12,7 @@
   var metadataPending = false, renaming = false, renameComposing = false, currentArchived = false;
   var inspectorOpen = false, navigationOpen = false;
   var catalogSupported = false;
+  var skillsOpen = false, skillsPending = false, skillRevision = 0, skillRows = {}, skillRecord = null;
   var usageSeen = {}, usageTotal = 0, usageEstimated = false;
   var streamNode = null, streamBody = null, streamReasoning = null, streamId = '', streamContent = '', streamThought = '';
   var MAX_TEXT = 24000, MAX_MESSAGES = 300, MAX_STEPS = 200;
@@ -38,6 +39,8 @@
     var folderLocked = !workspaceReady || !selectedWorkspace || el('workspace-path').value.replace(/^\s+|\s+$/g,'') !== selectedWorkspace;
     el('send-button').disabled = locked || folderLocked || currentArchived;
     el('task-input').disabled = locked || folderLocked || currentArchived;
+    var selectedSkill = /^\s*(\/[a-z][a-z0-9-]*)(?:\s|$)/.exec(el('task-input').value);
+    text('skills-selection',selectedSkill ? selectedSkill[1] : '');
     el('task-input').placeholder = currentArchived ? '恢复任务后可以继续工作。' : folderLocked ? '先选择并应用工作文件夹，再描述任务……' : '描述任务，或继续补充要求……';
     el('new-task').disabled = locked || folderLocked;
     show('resume-button',ready && !!currentId && resumable && !busy);
@@ -63,6 +66,68 @@
     el('workspace-pick').disabled = locked || currentArchived;
     el('workspace-apply').disabled = locked || currentArchived;
     el('workspace-path').disabled = locked || currentArchived;
+    if (locked && skillsOpen) { closeSkills(); }
+    el('skills-toggle').disabled = locked || skillsPending;
+    el('skills-list').disabled = locked || skillsPending;
+    el('skill-use').disabled = locked || folderLocked || currentArchived || skillsPending || !skillRecord;
+    el('skill-new').disabled = locked || skillsPending;
+    el('skill-save').disabled = locked || skillsPending;
+    el('skill-delete').disabled = locked || skillsPending;
+  }
+  function closeSkills() {
+    skillRecord = null;
+    skillRevision += 1; skillsOpen = false; skillsPending = false;
+    show('skills-panel',false); el('skills-toggle').setAttribute('aria-expanded','false');
+  }
+  function skillMessage(value) { text('skill-message',value || ''); }
+  function skillForm(record) {
+    skillRecord = record;
+    var user = !record || record.source === 'user';
+    show('skill-editor',user);
+    show('skill-delete',!!record && user);
+    text('skill-description',record ? record.description : '创建自己的可复用工作流程。');
+    el('skill-name').value = record ? record.name : '';
+    el('skill-name').readOnly = !!record;
+    el('skill-title').value = record ? record.title : '';
+    el('skill-summary').value = record ? record.description : '';
+    el('skill-prompt').value = record ? record.prompt || '' : '';
+    controls();
+  }
+  function skillCall(method, url, body, callback) {
+    var revision = ++skillRevision; skillsPending = true; controls(); skillMessage('');
+    request(method,url,body,function (error,result) {
+      if (revision !== skillRevision || !skillsOpen) { return; }
+      skillsPending = false;
+      if (error) {
+        skillMessage(errorMessage(error)); controls();
+        if (error.status === 401 || error.status === 403) { authenticateAgain(error); }
+        return;
+      }
+      callback(result); controls();
+    });
+  }
+  function loadSkill(name) {
+    skillRecord = null;
+    if (!name) { skillForm(null); return; }
+    skillCall('GET','/v1/skills/' + encodeURIComponent(name),null,skillForm);
+  }
+  function loadSkills(preferred) {
+    skillCall('GET','/v1/skills',null,function (result) {
+      var rows = Array.isArray(result.skills) ? result.skills : [];
+      skillRows = {}; clear('skills-list');
+      el('skills-list').appendChild(node('option','','请选择技能'));
+      el('skills-list').children[0].value = '';
+      rows.forEach(function(row) {
+        if (!/^[a-z][a-z0-9-]{0,47}$/.test(row.name || '')) { return; }
+        skillRows[row.name] = row;
+        var option = node('option','',row.title + '  /' + row.name);
+        option.value = row.name; el('skills-list').appendChild(option);
+      });
+      var chosen = preferred && skillRows[preferred] ? preferred : '';
+      el('skills-list').value = chosen;
+      loadSkill(chosen);
+      if (result.warnings && result.warnings.length) { skillMessage('部分本地技能文件无法加载。'); }
+    });
   }
   function taskError(value) { text('task-error', value); show('task-error', !!value); }
   function errorMessage(error) { return bounded((error.kind ? error.kind + '：' : '') + (error.message || '本机请求失败'), 1800); }
@@ -370,6 +435,8 @@
         var committedMessage = event.data.message || {};
         if (event.data.localOnly && committedMessage.role === 'assistant') {
           renderMessage({role:'assistant',source:'workbench',content:committedMessage.content});
+        } else if (committedMessage.role === 'user' && typeof event.data.displayText === 'string') {
+          renderMessage({role:'user',content:event.data.displayText});
         } else { renderMessage(committedMessage); }
       }
       if (event.type === 'turn.end') { finishStream(false); streamId = ''; }
@@ -605,6 +672,36 @@
   if (!probe || !('responseType' in probe) || !window.Blob || !window.JSON || !window.history || !window.history.replaceState || !el('task-form').addEventListener || !('textContent' in el('messages')) || (!window.navigator.msSaveOrOpenBlob && !(window.URL && window.URL.createObjectURL && 'download' in document.createElement('a')))) {
     token = ''; show('unsupported',true); show('auth-panel',false); text('connection-status','请使用控制台'); return;
   }
+  el('skills-toggle').addEventListener('click',function () {
+    if (skillsOpen) { closeSkills(); controls(); return; }
+    if (el('skills-toggle').disabled) { return; }
+    skillsOpen = true; show('skills-panel',true); el('skills-toggle').setAttribute('aria-expanded','true');
+    skillRecord = null; loadSkills('');
+  });
+  el('skill-close').addEventListener('click',function () { closeSkills(); controls(); });
+  el('skills-list').addEventListener('change',function () { if (!skillsPending) { loadSkill(this.value); } });
+  el('skill-new').addEventListener('click',function () { if (!el('skill-new').disabled) { el('skills-list').value = ''; skillForm(null); } });
+  el('skill-use').addEventListener('click',function () {
+    if (el('skill-use').disabled || !skillRecord) { return; }
+    var command = '/' + skillRecord.name;
+    var draft = el('task-input').value;
+    var prefix = /^\s*\/([a-z][a-z0-9-]*)(?:\s+|$)/.exec(draft);
+    if (prefix && Object.prototype.hasOwnProperty.call(skillRows,prefix[1])) { draft = draft.slice(prefix[0].length); }
+    el('task-input').value = command + ' ' + draft;
+    text('skills-selection','/' + skillRecord.name);
+    closeSkills(); controls(); el('task-input').focus();
+  });
+  el('skill-save').addEventListener('click',function () {
+    if (el('skill-save').disabled) { return; }
+    var value = {name:el('skill-name').value.trim(),title:el('skill-title').value,
+                 description:el('skill-summary').value,prompt:el('skill-prompt').value};
+    skillCall('POST','/v1/skills',value,function (result) { loadSkills(result.name); });
+  });
+  el('skill-delete').addEventListener('click',function () {
+    if (el('skill-delete').disabled || !skillRecord || skillRecord.source !== 'user') { return; }
+    if (!window.confirm('删除技能 /' + skillRecord.name + '？')) { return; }
+    skillCall('DELETE','/v1/skills/' + encodeURIComponent(skillRecord.name),null,function () { loadSkills(''); });
+  });
   el('task-form').addEventListener('submit',function (event) { event.preventDefault(); send(); });
   el('resume-button').addEventListener('click',function () {
     if (!resumable || busy || pending || currentArchived || metadataPending || renaming) { return; }
@@ -728,6 +825,7 @@
     },false,30000);
     payload.api_key = '';
   });
+  el('task-input').addEventListener('input',controls);
   el('task-input').addEventListener('compositionstart',function () { composing = true; });
   el('task-input').addEventListener('compositionend',function () { composing = false; });
   el('task-input').addEventListener('keydown',function (event) { if (event.keyCode === 13 && !event.shiftKey && !event.isComposing && !composing) { event.preventDefault(); send(); } });

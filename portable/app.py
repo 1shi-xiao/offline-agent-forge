@@ -518,7 +518,7 @@ def chat(service):
     workspace = session['workspace']
     sid = session['sessionId']
     after = 0
-    print('本机任务会话已创建。输入任务并回车；/new 新建，/exit 退出。Ctrl+C 取消本轮。')
+    print('本机任务会话已创建。输入任务并回车；/new 新建，/skills 技能列表，/compact 压缩，/exit 退出。Ctrl+C 取消本轮。')
     while True:
         text = input('\n你：').strip()
         if text == '/exit':
@@ -529,7 +529,15 @@ def chat(service):
             continue
         if not text:
             continue
-        service.submit(sid, text)
+        if text == '/skills':
+            for skill in service.list_skills()['skills']:
+                print('/' + skill['name'] + '  ' + skill['title'] + '  ' + skill['description'])
+            continue
+        try:
+            service.submit(sid, text)
+        except BackendError as error:
+            print(error.message)
+            continue
         try:
             while service.status(sid)['busy']:
                 time.sleep(.2)

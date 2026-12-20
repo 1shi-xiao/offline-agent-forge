@@ -205,7 +205,7 @@ class TaskCatalog:
                     text = data.get('text') if kind == 'turn.queued' else None
                     message = data.get('message') if kind == 'message' else None
                     if isinstance(message, dict) and message.get('role') == 'user':
-                        text = message.get('content')
+                        text = data.get('displayText', message.get('content'))
                     if isinstance(text, str) and text.strip():
                         prompt = _clean_text(text, 160)
                 if kind in ('turn.queued', 'turn.start'):

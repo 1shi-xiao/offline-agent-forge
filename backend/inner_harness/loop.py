@@ -302,7 +302,7 @@ class AgentLoop:
                 if cancel.wait(self.retry_delay * (attempt + 1)):
                     raise ModelError("model_cancelled", "Model retry cancelled")
 
-    def run(self, text, cancel, turn_id=None):
+    def run(self, text, cancel, turn_id=None, display_text=None, skill_name=None):
         if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > 256 * 1024:
             raise BackendError("invalid_input", "A bounded nonempty text prompt is required")
         if not self._running.acquire(False):
@@ -315,8 +315,10 @@ class AgentLoop:
         assistant_seq = None
         try:
             self.journal.append("turn.start", {"turnId": turn_id})
-            manual = text.strip() == '/compact'
+            manual = display_text is None and text.strip() == '/compact'
             message_data = {"turnId": turn_id, "message": {"role": "user", "content": text}}
+            if display_text is not None:
+                message_data.update(displayText=display_text, skillName=skill_name)
             if manual:
                 message_data['localOnly'] = True
             self.journal.append("message", message_data)

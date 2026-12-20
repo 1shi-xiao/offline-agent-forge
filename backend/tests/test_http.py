@@ -16,6 +16,18 @@ class FakeService:
         self.root = root
         self.submissions = []
 
+    def list_skills(self):
+        return {'skills': [], 'warnings': []}
+
+    def save_skill(self, value):
+        return value
+
+    def read_skill(self, name):
+        return {'name': name}
+
+    def delete_skill(self, name):
+        return {'deleted': name}
+
     def create_session(self, workspace):
         return {'sessionId': 's1'}
 
@@ -96,6 +108,14 @@ class HttpTests(unittest.TestCase):
     def json_request(self, *args, **kwargs):
         status, headers, body = self.request(*args, **kwargs)
         return status, json.loads(body)
+
+    def test_skill_routes_use_authenticated_local_api(self):
+        self.assertEqual(self.json_request('GET', '/v1/skills'), (200, {'skills': [], 'warnings': []}))
+        value = {'name': 'demo', 'title': 'Demo', 'description': 'Task', 'prompt': '{input}'}
+        self.assertEqual(self.json_request('POST', '/v1/skills', value), (200, value))
+        self.assertEqual(self.json_request('GET', '/v1/skills/demo'), (200, {'name': 'demo'}))
+        self.assertEqual(self.json_request('DELETE', '/v1/skills/demo'), (200, {'deleted': 'demo'}))
+        self.assertEqual(self.json_request('GET', '/v1/skills', headers={'Authorization': 'Bearer wrong'})[0], 401)
 
     def test_routes_submit_status_cancel_events(self):
         self.assertEqual(self.json_request('POST', '/v1/sessions', {'workspace': str(self.root)}), (201, {'sessionId': 's1'}))

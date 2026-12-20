@@ -550,3 +550,38 @@ reorder.api('/v1/sessions?').respond({sessions:[taskSummary(managedB,'刚完成�
 const renderedRows=reorder.elements['task-list'].children.filter(child=>child.attributes['data-task-id']);
 assert.equal(renderedRows[0].attributes['data-task-id'],managedB,'Completion refreshes authoritative activity order');
 console.log('Catalog completion refresh, archived-view consistency and damaged-history recovery checks passed.');
+
+const skills = harness();
+skills.api('/v1/app').respond({configured:true,model:{id:'fixture'},runtime:{},allowCode:true,
+  sessions:[],defaultWorkspace:'C:\\work',defaultWorkspaceReady:true});
+skills.elements['skills-toggle'].click();
+const exampleSkill = {name:'project-check',title:'项目检查',description:'检查内容',source:'user'};
+skills.api('/v1/skills').respond({skills:[exampleSkill],warnings:[]});
+skills.elements['skills-list'].value='project-check';
+skills.elements['skills-list'].fire('change');
+skills.api('/v1/skills/project-check').respond(Object.assign({prompt:'检查 {input}'},exampleSkill));
+assert.equal(skills.elements['skill-prompt'].value,'检查 {input}');
+skills.elements['task-input'].value='需求一';
+skills.elements['skill-use'].click();
+assert.equal(skills.elements['task-input'].value,'/project-check 需求一');
+assert.equal(skills.elements['skills-panel'].hidden,true);
+skills.elements['skills-toggle'].click();
+skills.api('/v1/skills').respond({skills:[exampleSkill],warnings:[]});
+skills.elements['skill-new'].click();
+skills.elements['skill-name'].value='new-skill';
+skills.elements['skill-title'].value='新技能';
+skills.elements['skill-summary'].value='说明';
+skills.elements['skill-prompt'].value='模板 {input}';
+skills.elements['skill-save'].click();
+const saveSkill = skills.api('/v1/skills');
+assert.equal(saveSkill.method,'POST');
+assert.deepEqual(JSON.parse(saveSkill.body),{name:'new-skill',title:'新技能',description:'说明',prompt:'模板 {input}'});
+saveSkill.respond({name:'new-skill'});
+skills.api('/v1/skills').respond({skills:[Object.assign({},exampleSkill,{name:'new-skill'})],warnings:[]});
+skills.api('/v1/skills/new-skill').respond({name:'new-skill',title:'新技能',description:'说明',prompt:'模板 {input}',source:'user'});
+skills.elements['skill-delete'].click();
+const deleteSkill = skills.api('/v1/skills/new-skill');
+assert.equal(deleteSkill.method,'DELETE');
+deleteSkill.respond({deleted:'new-skill'});
+skills.api('/v1/skills').respond({skills:[],warnings:[]});
+console.log('Skill library discovery, selection, editing and deletion checks passed.');

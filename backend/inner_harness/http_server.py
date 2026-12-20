@@ -71,6 +71,21 @@ class _Handler(BaseHTTPRequestHandler):
                 self._method('GET')
                 self._json(200, {'status': 'ok'})
                 return
+            if parsed.path == '/v1/skills':
+                if self.command == 'GET':
+                    self._json(200, self.server.service.list_skills())
+                else:
+                    self._method('POST')
+                    self._json(200, self.server.service.save_skill(self._body(reject_duplicates=True)))
+                return
+            if len(segments) == 4 and segments[:3] == ['', 'v1', 'skills']:
+                name = unquote(segments[3], encoding='utf-8', errors='strict')
+                if self.command == 'DELETE':
+                    self._json(200, self.server.service.delete_skill(name))
+                else:
+                    self._method('GET')
+                    self._json(200, self.server.service.read_skill(name))
+                return
             if parsed.path == '/v1/sessions':
                 if self.command == 'GET':
                     query = parse_qs(parsed.query, keep_blank_values=True, errors='strict')

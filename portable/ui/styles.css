@@ -206,3 +206,13 @@ summary { cursor: pointer; }
 @media(max-width:620px){.message{margin-bottom:26px}.message-body h1{font-size:21px}.message-body h2{font-size:18px}.message-body pre{padding:12px}.markdown-table th,.markdown-table td{padding:8px 10px}}
 
 .diagnostics{margin-top:16px}.diagnostics summary{color:#788396;font-size:11px}.diagnostics p{margin-top:8px}
+
+
+.skill-picker{display:flex;align-items:center;flex-wrap:wrap;margin:5px 0;gap:7px}
+.skill-picker button,.skill-picker select{margin-right:7px}
+.skill-picker select{min-width:140px;max-width:100%;padding:6px;border:1px solid #dce2ed;border-radius:5px;background:#fff;color:#31455c}
+.skills-panel{padding:10px 12px;margin:8px 0;border:1px solid #dde3ed;border-radius:8px;background:#fafbfd;max-height:42vh;overflow:auto}
+#skill-editor label{display:block;margin-top:7px;font-size:12px;color:#67788e}
+#skill-editor input,#skill-editor textarea{display:block;width:100%;padding:6px 8px;border:1px solid #dae1eb;border-radius:5px;background:#fff;color:#31455c}
+#skill-editor textarea{min-height:72px}
+#skill-message{margin:5px 0}

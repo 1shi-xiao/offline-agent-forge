@@ -92,6 +92,47 @@ class ServiceTests(unittest.TestCase):
         disabled = self.service.create_session(workspace=str(self.workspace))['sessionId']
         self.assertTrue(names.isdisjoint(self.service._load(disabled)['loop'].tools))
 
+    def test_skills_are_discoverable_editable_and_explicitly_applied(self):
+        class Model:
+            def __init__(self):
+                self.requests = []
+            def complete(self, messages, tools, cancel):
+                self.requests.append((messages, tools))
+                return {'role': 'assistant', 'content': 'done'}
+        model = Model()
+        self.service.close()
+        root = Path(self.temp.name) / 'skills-session'
+        self.service = AgentService({}, root, model=model)
+        self.addCleanup(self.service.close)
+        builtin = self.service.list_skills()
+        self.assertTrue(any(row['name'] == 'office-report' for row in builtin['skills']))
+        skill = {'name': 'project-check', 'title': 'Project check',
+                 'description': 'Review our project', 'prompt': 'Check requirements: {input}'}
+        saved = self.service.save_skill(skill)
+        self.assertEqual(saved['source'], 'user')
+        self.assertEqual(self.service.read_skill('project-check')['prompt'], skill['prompt'])
+        session = self.service.create_session(workspace=str(self.workspace))['sessionId']
+        tool = self.service._load(session)['loop'].tools['skill']
+        self.assertEqual(tool.execute({'name': 'project-check'}, threading.Event())['skill']['prompt'], skill['prompt'])
+        self.service.submit(session, '/project-check details')
+        self.assertEqual(self.wait_idle(session)['state'], 'completed')
+        self.assertIn('Check requirements: details', model.requests[-1][0][-1]['content'])
+        events = self.service.events(session)
+        self.assertEqual(next(e['data']['displayText'] for e in events if e['type'] == 'message'
+                              and e['data']['message']['role'] == 'user'), '/project-check details')
+        self.service.close()
+        self.service = AgentService({}, root, model=model)
+        self.addCleanup(self.service.close)
+        self.assertEqual(self.service.read_skill('project-check')['prompt'], skill['prompt'])
+        self.service.delete_skill('project-check')
+        self.assertFalse(any(row['name'] == 'project-check' for row in self.service.list_skills()['skills']))
+        self.assertTrue(any('Check requirements: details' in e['data']['message'].get('content', '')
+                            for e in self.service.events(session) if e['type'] == 'message'))
+        for invalid in (dict(skill, name='../outside'), dict(skill, prompt='no placeholder'),
+                        dict(skill, name='compact'), dict(skill, name='office-report')):
+            with self.assertRaises(BackendError):
+                self.service.save_skill(invalid)
+
     def test_submit_runs_async_and_rejects_same_session_concurrency(self):
         session = self.service.create_session(workspace=str(self.workspace))
         session_id = session["sessionId"]

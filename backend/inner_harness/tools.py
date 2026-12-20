@@ -217,3 +217,32 @@ class WorkspaceFileTool:
             return dict(result, error={'kind': 'file_protocol_error', 'message': 'File worker returned invalid output'})
         # Keep one copy of the result and the execution status in the context.
         return dict(result, stdout='', **parsed)
+
+
+class SkillTool:
+    name = 'skill'
+
+    def __init__(self, library):
+        self.library = library
+
+    def schema(self):
+        return {'type': 'function', 'function': {'name': self.name,
+                'description': 'Discover local reusable skills, or load the full instructions by exact name. '
+                               'Built-ins include office-report, spreadsheet-analysis, presentation, code-review '
+                               'and task-plan. Use an empty object to list available skills. '
+                               'Follow the selected user task and existing execution policy.',
+                'parameters': {'type': 'object', 'properties': {'name': {'type': 'string'}},
+                               'additionalProperties': False}}}
+
+    def execute(self, arguments, cancel):
+        from .errors import BackendError
+        if cancel.is_set():
+            return {'error': {'kind': 'cancelled', 'message': 'Skill lookup cancelled'}}
+        if not isinstance(arguments, dict) or set(arguments) - {'name'}:
+            return {'error': {'kind': 'invalid_arguments', 'message': 'Provide skill name or an empty object'}}
+        try:
+            if 'name' in arguments:
+                return {'skill': self.library.get(arguments['name'])}
+            return self.library.catalog()
+        except BackendError as error:
+            return {'error': {'kind': error.kind, 'message': error.message}}

@@ -74,6 +74,27 @@
               <p id="workspace-feedback" class="setting-hint" role="status">必须先选择并应用工作文件夹，才能输入和开始任务。</p>
             </div>
             <form id="task-form" class="composer">
+              <div class="skill-picker">
+                <button id="skills-toggle" class="folder-button" type="button" aria-expanded="false" disabled>技能库</button>
+                <span id="skills-selection" class="setting-hint"></span>
+              </div>
+              <section id="skills-panel" class="skills-panel" aria-label="技能库" hidden>
+                <div class="skill-picker">
+                  <label class="sr-only" for="skills-list">选择技能</label><select id="skills-list" aria-label="选择技能"></select>
+                  <button id="skill-use" class="folder-button" type="button" disabled>使用</button>
+                  <button id="skill-new" class="folder-button" type="button">新建</button>
+                  <button id="skill-close" class="quiet-button" type="button">关闭</button>
+                </div>
+                <p id="skill-description" class="setting-hint"></p>
+                <div id="skill-editor" hidden>
+                  <label for="skill-name">命令名称</label><input id="skill-name" type="text" maxlength="48" placeholder="例如 project-check" autocomplete="off">
+                  <label for="skill-title">名称</label><input id="skill-title" type="text" maxlength="100">
+                  <label for="skill-summary">说明</label><input id="skill-summary" type="text" maxlength="500">
+                  <label for="skill-prompt">任务模板（包含 {input}）</label><textarea id="skill-prompt" rows="4" maxlength="16384"></textarea>
+                  <div class="skill-picker"><button id="skill-save" class="folder-button" type="button">保存</button><button id="skill-delete" class="quiet-button" type="button" hidden>删除</button></div>
+                </div>
+                <p id="skill-message" class="setting-hint" role="status"></p>
+              </section>
               <label class="sr-only" for="task-input">描述任务或继续对话</label>
               <textarea id="task-input" rows="3" maxlength="100000" placeholder="描述任务，或继续补充要求……" disabled></textarea>
               <div class="composer-bottom"><span>Enter 发送 · Shift + Enter 换行</span><div><button id="resume-button" class="folder-button resume-button" type="button" hidden>继续任务</button><button id="cancel-button" class="cancel-button" type="button" hidden>停止任务</button><button id="send-button" class="primary-button" type="submit" disabled>发送 <span aria-hidden="true">↑</span></button></div></div>
