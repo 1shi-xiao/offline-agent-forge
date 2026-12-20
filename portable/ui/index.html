@@ -108,6 +108,23 @@
           <section id="artifact-section" class="artifact-section"><h3 class="section-label">工作文件</h3><p id="artifact-empty" class="empty-hint">任务文件会显示在这里，也可直接在所选文件夹中查看。</p><div id="artifact-list" class="artifact-list"></div><p id="download-status" class="download-status" role="status"></p></section>
           <section id="execution-section" class="execution-section" hidden><div class="execution-heading"><h3 class="section-label">执行记录</h3><span id="execution-label">尚未开始</span></div><p id="timeline-empty" class="empty-hint">执行步骤与实际结果会出现在这里。</p><ol id="timeline" class="timeline"></ol></section>
           <details class="context-panel" aria-label="上下文与模型用量"><summary>上下文与用量</summary><p id="context-budget">等待读取上下文容量</p><p id="token-usage">尚无模型调用用量</p><p id="token-total">本任务累计：0 tokens</p><p id="context-note" class="setting-hint">在对话框输入 /compact 可手动压缩历史。服务返回用量时显示实报值，否则显示本地估算。</p></details>
+          <details class="context-panel" aria-label="工作区知识"><summary>工作区知识</summary>
+            <p class="setting-hint">同一工作文件夹的任务共享记忆和笔记。</p>
+            <div class="skill-picker"><button id="knowledge-load" class="folder-button" type="button" disabled>查看</button><button id="knowledge-new" class="folder-button" type="button" disabled>新增</button></div>
+            <div id="knowledge-panel" hidden>
+              <div class="skill-picker"><input id="knowledge-query" type="search" placeholder="搜索标题、内容" maxlength="150"><button id="knowledge-search" class="folder-button" type="button">搜索</button></div>
+              <select id="knowledge-list" aria-label="选择记忆或笔记"></select>
+              <button id="knowledge-more" class="folder-button" type="button" hidden>更多</button>
+              <div id="knowledge-editor" hidden>
+                <label for="knowledge-kind">类型</label><select id="knowledge-kind"><option value="memory">记忆</option><option value="note">笔记</option></select>
+                <label for="knowledge-title">标题</label><input id="knowledge-title" type="text" maxlength="256">
+                <label for="knowledge-summary">摘要（笔记必填）</label><input id="knowledge-summary" type="text" maxlength="1024">
+                <label for="knowledge-content">内容</label><textarea id="knowledge-content" rows="5" maxlength="16384"></textarea>
+                <div class="skill-picker"><button id="knowledge-save" class="folder-button" type="button">保存</button><button id="knowledge-delete" class="quiet-button" type="button" hidden>删除</button></div>
+              </div>
+              <p id="knowledge-message" class="setting-hint" role="status"></p>
+            </div>
+          </details>
           <details class="office-panel" aria-label="随包办公能力"><summary>本机能力与执行限制</summary><p id="office-capabilities" class="setting-hint">连接后显示已分发的能力包。</p><p class="setting-hint">处理文件，不驱动 Office/WPS 窗口。公式计算、扫描件 OCR、旧 DOC/XLS/PPT 和任意格式高保真转换暂不支持。</p><p id="runtime-info">连接后显示实际运行信息</p><p id="code-setting">尚未读取执行设置</p><p id="sandbox-status">等待读取执行限制</p><p id="model-url">使用启动时配置的模型服务</p></details>
           <section class="folder-note"><h3>当前工作文件夹</h3><p id="workspace-current" class="folder-path">尚未选择文件夹</p><p>可直接在此目录查看材料和成果。切换目录不会搬移旧文件。</p><details class="diagnostics"><summary>诊断信息</summary><p id="session-id" class="folder-path"></p><h3 class="history-label">配置与历史记录</h3><p id="data-dir" class="folder-path">连接后显示目录</p><p>关闭浏览器页面不会停止本机服务。请使用上方“退出工作台”停止所有任务。</p></details></section>
         </aside>

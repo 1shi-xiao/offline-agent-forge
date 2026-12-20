@@ -115,6 +115,28 @@ class _Handler(BaseHTTPRequestHandler):
             if len(segments) == 4:
                 self._method('GET')
                 self._json(200, self.server.service.status(session_id))
+            elif len(segments) == 5 and segments[4] == 'knowledge':
+                if self.command == 'GET':
+                    query = parse_qs(parsed.query, keep_blank_values=True, errors='strict')
+                    if set(query) - {'query', 'kind', 'limit', 'offset'} or any(len(values) != 1 for values in query.values()):
+                        raise BackendError('invalid_query', 'Invalid knowledge query')
+                    options = {key: values[0] for key, values in query.items()}
+                    for key in ('limit', 'offset'):
+                        if key in options:
+                            if not re.fullmatch(r'[0-9]{1,5}', options[key]):
+                                raise BackendError('invalid_query', 'Invalid knowledge pagination')
+                            options[key] = int(options[key])
+                    self._json(200, self.server.service.list_knowledge(session_id, **options))
+                else:
+                    self._method('POST')
+                    self._json(200, self.server.service.save_knowledge(session_id, self._body(reject_duplicates=True)))
+            elif len(segments) == 6 and segments[4] == 'knowledge':
+                identifier = segments[5]
+                if self.command == 'DELETE':
+                    self._json(200, self.server.service.delete_knowledge(session_id, identifier))
+                else:
+                    self._method('GET')
+                    self._json(200, self.server.service.read_knowledge(session_id, identifier))
             elif len(segments) == 5 and segments[4] == 'metadata':
                 self._method('POST')
                 self._json(200, self.server.service.update_metadata(session_id, self._body(reject_duplicates=True)))

@@ -216,3 +216,8 @@ summary { cursor: pointer; }
 #skill-editor input,#skill-editor textarea{display:block;width:100%;padding:6px 8px;border:1px solid #dae1eb;border-radius:5px;background:#fff;color:#31455c}
 #skill-editor textarea{min-height:72px}
 #skill-message{margin:5px 0}
+
+#knowledge-panel input,#knowledge-panel select,#knowledge-panel textarea{width:100%;padding:6px 8px;border:1px solid #dae1eb;border-radius:5px;background:#fff;color:#31455c;box-sizing:border-box}
+#knowledge-panel label{display:block;margin-top:8px;font-size:12px;color:#67788e}
+#knowledge-panel textarea{resize:vertical;min-height:70px}
+#knowledge-query{margin-bottom:5px}

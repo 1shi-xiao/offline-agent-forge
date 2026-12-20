@@ -14,6 +14,7 @@ from .context import CalibrationStore
 from .journal import Journal
 from .loop import AgentLoop
 from .skills import SkillLibrary
+from .knowledge import KnowledgeStore
 from .platforms.file_lock import acquire_writer_lock
 from .task_catalog import TaskCatalog, check_storage_path, utc_now, validate_metadata
 
@@ -29,6 +30,7 @@ class AgentService:
         self._sessions = {}
         self._catalog = TaskCatalog(self.root)
         self._skills = SkillLibrary(self.root / ".skills")
+        self._knowledge = KnowledgeStore(self.root / ".knowledge.sqlite3")
         self._calibration_store = CalibrationStore(self.root / ".model-calibration.sqlite3")
         self._closed = False
         self._slots = threading.BoundedSemaphore(2)
@@ -94,8 +96,10 @@ class AgentService:
             raise BackendError("service_closed", "Service is shutting down", 503)
 
     def _task_tools(self, workspace, journal):
-        from .tools import PlanTool, SkillTool
+        from .tools import PlanTool, SkillTool, KnowledgeTool
         tools = [PlanTool(journal), SkillTool(self._skills)]
+        tools.extend(KnowledgeTool(name, self._knowledge, workspace, journal.session_id)
+                     for name in KnowledgeTool.definitions)
         if not self.allow_code:
             return tools
         from .tools import PythonTool, ShellTool, WorkspaceFileTool
@@ -164,6 +168,28 @@ class AgentService:
                 del self._sessions[session_id]
                 return
         raise BackendError('service_busy', 'All cached tasks are executing', 409)
+
+    def _knowledge_workspace(self, session_id):
+        item = self._load(session_id)
+        if not item['workspaceSelected']:
+            raise BackendError('workspace_required', 'Select a working folder to use knowledge', 409)
+        return item['workspace']
+
+    def list_knowledge(self, session_id, **filters):
+        with self._lock:
+            return self._knowledge.search(self._knowledge_workspace(session_id), **filters)
+
+    def read_knowledge(self, session_id, identifier):
+        with self._lock:
+            return self._knowledge.read(self._knowledge_workspace(session_id), identifier)
+
+    def save_knowledge(self, session_id, value):
+        with self._lock:
+            return self._knowledge.save(self._knowledge_workspace(session_id), value, 'user')
+
+    def delete_knowledge(self, session_id, identifier):
+        with self._lock:
+            return self._knowledge.delete(self._knowledge_workspace(session_id), identifier)
 
     def list_skills(self):
         with self._lock:

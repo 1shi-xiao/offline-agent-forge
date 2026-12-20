@@ -62,6 +62,7 @@
       "backend/inner_harness/executor.py",
       "backend/inner_harness/http_server.py",
       "backend/inner_harness/journal.py",
+      "backend/inner_harness/knowledge.py",
       "backend/inner_harness/loop.py",
       "backend/inner_harness/model.py",
       "backend/inner_harness/platforms/__init__.py",

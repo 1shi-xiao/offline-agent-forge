@@ -133,6 +133,36 @@ class ServiceTests(unittest.TestCase):
             with self.assertRaises(BackendError):
                 self.service.save_skill(invalid)
 
+    def test_knowledge_persists_across_tasks_but_is_scoped_to_workspace(self):
+        first = self.service.create_session(workspace=str(self.workspace))['sessionId']
+        second = self.service.create_session(workspace=str(self.workspace))['sessionId']
+        other = Path(self.temp.name) / 'other-project'
+        other.mkdir()
+        third = self.service.create_session(workspace=str(other))['sessionId']
+        tools = self.service._load(first)['loop'].tools
+        memory = tools['save_memory'].execute({'title': '项目偏好', 'content': '报告统一使用中文'},
+                                               threading.Event())['record']
+        note = tools['save_note'].execute({'title': '验收记录', 'summary': '设备检查',
+                                         'content': '设备 A 测试通过'}, threading.Event())['record']
+        second_tools = self.service._load(second)['loop'].tools
+        matches = second_tools['recall_memory'].execute({'query': '中文'}, threading.Event())['records']
+        self.assertEqual([row['id'] for row in matches], [memory['id']])
+        notes = second_tools['query_notes'].execute({'query': '设备'}, threading.Event())['records']
+        self.assertEqual(notes[0]['id'], note['id'])
+        self.assertNotIn('content', notes[0])
+        read = second_tools['read_note'].execute({'id': note['id']}, threading.Event())['record']
+        self.assertEqual(read['content'], '设备 A 测试通过')
+        self.assertEqual(self.service.list_knowledge(third)['records'], [])
+        self.assertIn('error', self.service._load(third)['loop'].tools['read_note'].execute(
+            {'id': note['id']}, threading.Event()))
+        self.service.close()
+        self.service = AgentService({},Path(self.temp.name),model=self.model)
+        self.addCleanup(self.service.close)
+        records = self.service.list_knowledge(second)['records']
+        self.assertEqual({row['id'] for row in records}, {memory['id'], note['id']})
+        self.service.delete_knowledge(second, memory['id'])
+        self.assertEqual([row['id'] for row in self.service.list_knowledge(first)['records']], [note['id']])
+
     def test_submit_runs_async_and_rejects_same_session_concurrency(self):
         session = self.service.create_session(workspace=str(self.workspace))
         session_id = session["sessionId"]

@@ -12,6 +12,7 @@
   var metadataPending = false, renaming = false, renameComposing = false, currentArchived = false;
   var inspectorOpen = false, navigationOpen = false;
   var catalogSupported = false;
+  var knowledgeOpen = false, knowledgePending = false, knowledgeRevision = 0, knowledgeRecord = null, knowledgeOffset = null, knowledgeOwner = '', knowledgeQuery = '';
   var skillsOpen = false, skillsPending = false, skillRevision = 0, skillRows = {}, skillRecord = null;
   var usageSeen = {}, usageTotal = 0, usageEstimated = false;
   var streamNode = null, streamBody = null, streamReasoning = null, streamId = '', streamContent = '', streamThought = '';
@@ -66,6 +67,19 @@
     el('workspace-pick').disabled = locked || currentArchived;
     el('workspace-apply').disabled = locked || currentArchived;
     el('workspace-path').disabled = locked || currentArchived;
+    var knowledgeLocked = locked || !currentId || !workspaceReady || currentArchived;
+    if ((knowledgeLocked || knowledgeOwner !== currentId + '|' + selectedWorkspace) && knowledgeOpen) { closeKnowledge(); }
+    el('knowledge-load').disabled = knowledgeLocked || knowledgePending;
+    el('knowledge-new').disabled = knowledgeLocked || knowledgePending;
+    el('knowledge-search').disabled = knowledgeLocked || knowledgePending;
+    el('knowledge-list').disabled = knowledgeLocked || knowledgePending;
+    el('knowledge-more').disabled = knowledgeLocked || knowledgePending;
+    el('knowledge-save').disabled = knowledgeLocked || knowledgePending;
+    el('knowledge-delete').disabled = knowledgeLocked || knowledgePending;
+    el('knowledge-title').disabled = knowledgeLocked || knowledgePending;
+    el('knowledge-summary').disabled = knowledgeLocked || knowledgePending;
+    el('knowledge-content').disabled = knowledgeLocked || knowledgePending;
+    el('knowledge-kind').disabled = knowledgeLocked || knowledgePending || !!knowledgeRecord;
     if (locked && skillsOpen) { closeSkills(); }
     el('skills-toggle').disabled = locked || skillsPending;
     el('skills-list').disabled = locked || skillsPending;
@@ -73,6 +87,57 @@
     el('skill-new').disabled = locked || skillsPending;
     el('skill-save').disabled = locked || skillsPending;
     el('skill-delete').disabled = locked || skillsPending;
+  }
+  function closeKnowledge() {
+    knowledgeOpen = false; knowledgePending = false; knowledgeRevision += 1; knowledgeRecord = null;
+    show('knowledge-panel',false);
+  }
+  function knowledgeURL() { return '/v1/sessions/' + currentId + '/knowledge'; }
+  function knowledgeForm(record) {
+    knowledgeRecord = record;
+    show('knowledge-editor',true); show('knowledge-delete',!!record);
+    el('knowledge-kind').value = record ? record.kind : 'memory';
+    el('knowledge-kind').disabled = !!record;
+    el('knowledge-title').value = record ? record.title : '';
+    el('knowledge-summary').value = record ? record.summary : '';
+    el('knowledge-content').value = record ? record.content : '';
+  }
+  function knowledgeCall(method, url, value, callback) {
+    var rev = ++knowledgeRevision;
+    knowledgePending = true; text('knowledge-message',''); controls();
+    request(method,url,value,function(error,result) {
+      if (rev !== knowledgeRevision || !knowledgeOpen) { return; }
+      knowledgePending = false;
+      if (error) {
+        text('knowledge-message',errorMessage(error)); controls();
+        if (error.status === 401 || error.status === 403) { authenticateAgain(error); }
+        return;
+      }
+      callback(result); controls();
+    });
+  }
+  function loadKnowledge(append) {
+    knowledgeOpen = true; knowledgeOwner = currentId + '|' + selectedWorkspace;
+    show('knowledge-panel',true);
+    if (!append) { knowledgeRecord = null; show('knowledge-editor',false); knowledgeQuery=el('knowledge-query').value; }
+    var offset = append ? knowledgeOffset : 0;
+    if (offset === null) { return; }
+    knowledgeCall('GET',knowledgeURL()+'?query='+encodeURIComponent(knowledgeQuery)+'&offset='+offset,null,function(result) {
+      if (!append) {
+        clear('knowledge-list');
+        var first=node('option','','选择记录'); first.value=''; el('knowledge-list').appendChild(first);
+        el('knowledge-list').value='';
+      }
+      var rows = Array.isArray(result.records) ? result.records : [];
+      rows.forEach(function(row) {
+        if (!/^[a-f0-9]{32}$/.test(row.id || '')) { return; }
+        var option = node('option','',(row.kind==='note'?'笔记 · ':'记忆 · ')+row.title);
+        option.value=row.id; el('knowledge-list').appendChild(option);
+      });
+      knowledgeOffset = typeof result.nextOffset === 'number' ? result.nextOffset : null;
+      show('knowledge-more',knowledgeOffset !== null);
+      text('knowledge-message','共 '+(result.total || 0)+' 条记录');
+    });
   }
   function closeSkills() {
     skillRecord = null;
@@ -514,6 +579,7 @@
     });
   }
   function resetSession(id, startPoll) {
+    closeKnowledge();
     finishStream(true); streamId = '';
     generation += 1; currentId = id; cursor = 0; polling = false; artifactSignature = '';
     busy = !!id && startPoll; pending = false; cancelling = false; messageCount = 0; stepCount = 0;
@@ -672,6 +738,32 @@
   if (!probe || !('responseType' in probe) || !window.Blob || !window.JSON || !window.history || !window.history.replaceState || !el('task-form').addEventListener || !('textContent' in el('messages')) || (!window.navigator.msSaveOrOpenBlob && !(window.URL && window.URL.createObjectURL && 'download' in document.createElement('a')))) {
     token = ''; show('unsupported',true); show('auth-panel',false); text('connection-status','请使用控制台'); return;
   }
+  el('knowledge-load').addEventListener('click',function () {
+    if (!el('knowledge-load').disabled) { loadKnowledge(false); }
+  });
+  el('knowledge-search').addEventListener('click',function () { if (!knowledgePending) { loadKnowledge(false); } });
+  el('knowledge-more').addEventListener('click',function () { if (!knowledgePending) { loadKnowledge(true); } });
+  el('knowledge-new').addEventListener('click',function () {
+    if (el('knowledge-new').disabled) { return; }
+    knowledgeOpen = true; knowledgeOwner = currentId + '|' + selectedWorkspace;
+    show('knowledge-panel',true); knowledgeForm(null); controls();
+  });
+  el('knowledge-list').addEventListener('change',function () {
+    if (!this.value) { show('knowledge-editor',false); knowledgeRecord=null; return; }
+    knowledgeCall('GET',knowledgeURL()+'/'+encodeURIComponent(this.value),null,knowledgeForm);
+  });
+  el('knowledge-save').addEventListener('click',function () {
+    if (el('knowledge-save').disabled) { return; }
+    var value = {kind:el('knowledge-kind').value,title:el('knowledge-title').value,
+                 summary:el('knowledge-summary').value,content:el('knowledge-content').value};
+    if (knowledgeRecord) { value.id=knowledgeRecord.id; }
+    knowledgeCall('POST',knowledgeURL(),value,function () { loadKnowledge(false); });
+  });
+  el('knowledge-delete').addEventListener('click',function () {
+    if (el('knowledge-delete').disabled || !knowledgeRecord) { return; }
+    if (!window.confirm('删除本条工作区知识？')) { return; }
+    knowledgeCall('DELETE',knowledgeURL()+'/'+encodeURIComponent(knowledgeRecord.id),null,function () { loadKnowledge(false); });
+  });
   el('skills-toggle').addEventListener('click',function () {
     if (skillsOpen) { closeSkills(); controls(); return; }
     if (el('skills-toggle').disabled) { return; }

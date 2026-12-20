@@ -10,6 +10,8 @@ Python 3.7+ 标准库内核；本机 HTTP API、持久会话、OpenAI-compatible
 
 技能库支持任务模板的按需发现和加载，内置办公报告、表格分析、演示文稿、代码审查、任务计划五个流程。用户可在工作台新增、编辑和删除自定义技能，或在本机数据目录的 sessions/.skills 中管理相应 JSON 文件。模板包含 `{input}`，在输入 `/技能名 任务要求` 时展开，原始命令和展开后的任务一同留档。模型可通过 `skill` 工具查看目录或按名称读取正文。技能调用沿用当前任务权限及已安装能力。历史消息不会随模板修改而变化。
 
+工作区知识库提供可持久保存的记忆和项目笔记。模型通过 `save_memory`、`recall_memory`、`forget_memory`、`save_note`、`query_notes` 和 `read_note` 操作记录，用户可在界面查看、搜索、编辑和删除。使用规范化工作目录标识隔离不同项目，同一目录的各个任务共享。检索采用本地关键词匹配，返回记录 ID、来源任务及时间，笔记正文按需读取。数据保存在 sessions/.knowledge.sqlite3；每个项目最多 1000 条，每条正文最多 16 KiB。历史消息中已经引用的知识仍随原始日志保留。
+
 开启本机执行后提供 `list_dir`、`read_file`、`search_files`、`write_file` 和 `edit_file` 工具。它们通过相同的执行器处理工作区相对路径，支持分页浏览、UTF-8 文本按行读取、字面量搜索、创建文件和精确文本替换。覆盖和编辑需要读取时返回的完整 SHA256，内容发生变更或旧文本不唯一时返回 conflict。拒绝路径越界、链接、设备名和多重硬链接，保留原始换行符。单个文本文件限 1 MiB，工具参数仍受执行器输入上限约束，大文件或二进制文件可使用 Python 工具。只读执行模式禁止写入类工具。
 
 配置 `allow_code_execution` 和 `allow_shell_execution` 均为 `true`，并启用 OS 沙箱后，模型可以在任务工作区前台调用 Shell。Windows 7 使用 `cmd`，较新的 Windows 使用 `pwsh`，Linux 使用 `bash`。每次调用启动新进程，支持各自 Shell 的原生管道和重定向，返回退出码及有上限的 stdout/stderr。工具接受可选 `workdir`，必须是工作区内已有目录。超时和停止沿用执行器的进程树清理。PowerShell 入口优先查找本机 PATH 上安装的 PowerShell 7，再选用系统自带的 Windows PowerShell。Windows 7 系统自带的 PowerShell 在实测环境中无法以受限令牌启动，因此使用系统 `cmd.exe`，输出按系统 OEM 代码页读取。当前范围为前台一次性命令。

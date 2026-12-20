@@ -28,6 +28,18 @@ class FakeService:
     def delete_skill(self, name):
         return {'deleted': name}
 
+    def list_knowledge(self, session_id, **filters):
+        return {'sessionId': session_id, 'filters': filters, 'records': []}
+
+    def read_knowledge(self, session_id, identifier):
+        return {'id': identifier}
+
+    def save_knowledge(self, session_id, value):
+        return value
+
+    def delete_knowledge(self, session_id, identifier):
+        return {'deleted': identifier}
+
     def create_session(self, workspace):
         return {'sessionId': 's1'}
 
@@ -116,6 +128,16 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.json_request('GET', '/v1/skills/demo'), (200, {'name': 'demo'}))
         self.assertEqual(self.json_request('DELETE', '/v1/skills/demo'), (200, {'deleted': 'demo'}))
         self.assertEqual(self.json_request('GET', '/v1/skills', headers={'Authorization': 'Bearer wrong'})[0], 401)
+
+    def test_knowledge_routes_scope_filters_and_authentication(self):
+        route = '/v1/sessions/s1/knowledge'
+        self.assertEqual(self.json_request('GET', route+'?query=abc&kind=note&limit=2'),
+                         (200, {'sessionId': 's1', 'filters': {'query':'abc','kind':'note','limit':2},'records':[]}))
+        self.assertEqual(self.json_request('GET', route+'?limit=bad')[0], 400)
+        self.assertEqual(self.json_request('POST', route, {'kind':'memory'}), (200, {'kind':'memory'}))
+        self.assertEqual(self.json_request('GET', route+'/abc'), (200, {'id':'abc'}))
+        self.assertEqual(self.json_request('DELETE', route+'/abc'), (200, {'deleted':'abc'}))
+        self.assertEqual(self.json_request('GET', route, headers={'Authorization':'Bearer wrong'})[0], 401)
 
     def test_routes_submit_status_cancel_events(self):
         self.assertEqual(self.json_request('POST', '/v1/sessions', {'workspace': str(self.root)}), (201, {'sessionId': 's1'}))
