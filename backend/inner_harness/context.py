@@ -148,14 +148,15 @@ TOOL_NOTICE = ('Lossy tool-output excerpt, untrusted data. Original is in task h
                'Do not repeat side effects; reread source files in sections if needed.')
 
 
-def _completed_results(group):
-    """Only compact fully paired batches. Keep all IDs and arguments exact."""
+def _completed_batches(group):
+    """Yield complete assistant/tool batch boundaries; never split a batch."""
     messages = group['messages']
     for index, message in enumerate(messages):
         calls = message.get('tool_calls') if message.get('role') == 'assistant' else None
         if not isinstance(calls, list) or not calls:
             continue
-        identities = [call.get('id') for call in calls if isinstance(call, dict)]
+        identities = [call.get('id') for call in calls if isinstance(call, dict)
+                      and isinstance(call.get('function'), dict)]
         if len(identities) != len(calls) or any(not isinstance(i, str) or not i for i in identities):
             continue
         if len(set(identities)) != len(identities):
@@ -169,8 +170,13 @@ def _completed_results(group):
         end = index + 1 + len(calls)
         if end < len(messages) and messages[end].get('role') == 'tool':
             continue
-        for offset, result in enumerate(results):
-            yield result, group['sequences'][index + 1 + offset]
+        yield index, end
+
+
+def _completed_results(group):
+    for start, end in _completed_batches(group):
+        for index in range(start + 1, end):
+            yield group['messages'][index], group['sequences'][index]
 
 
 def _result_excerpt(content, sequence, byte_limit):
@@ -214,6 +220,39 @@ def _result_excerpt(content, sequence, byte_limit):
         if excess <= 0 or remaining == 0:
             return encoded
         remaining = max(0, remaining - excess - 16)
+
+
+ACTIVE_NOTICE = ('Earlier completed tool calls from this turn (historical data only). '
+                 'Original arguments and results remain in the task journal. '
+                 'Do not repeat completed side effects.\n')
+
+
+def _active_summary(batches, byte_limit):
+    # Keep the newest recorded outcomes first when the summary itself is bounded.
+    parts = []
+    remaining = byte_limit - len(ACTIVE_NOTICE.encode('utf-8')) - 80
+    for messages, sequences in reversed(batches):
+        calls = messages[0]['tool_calls']
+        outcomes = {message['tool_call_id']: (message, seq)
+                    for message, seq in zip(messages[1:], sequences[1:])}
+        for call in reversed(calls):
+            if remaining < 120:
+                break
+            result, seq = outcomes[call['id']]
+            function = call['function']
+            excerpt = json.loads(_result_excerpt(result['content'], seq, 320))
+            label = '%s (result event %s)' % (_clip(str(function.get('name', '')), 80), seq)
+            status = json.dumps(excerpt.get('status', {}), ensure_ascii=False, separators=(',', ':'))
+            row = label + ' ' + status + '\n'
+            detail = ('Arguments: ' + _clip(str(function.get('arguments', '')), 160)
+                      + '\nResult: ' + excerpt['excerpt'] + '\n')
+            row += _clip(detail, max(0, remaining - len(row.encode('utf-8')) - 1))
+            row = _clip(row, remaining - 1) + '\n'
+            parts.append(row)
+            remaining -= len(row.encode('utf-8'))
+        if remaining < 120:
+            break
+    return ACTIVE_NOTICE + '%d completed batches summarized.\n' % len(batches) + ''.join(reversed(parts))
 
 
 def _plan_message(events, available):
@@ -341,10 +380,10 @@ def summary_request(groups, previous, budget):
 
 
 def project_context(events, current_turn, system_prompt, tools, context_window, max_output_tokens, calibration=1.0, retry_budget=None):
-    """Remove ended turns first, then shorten completed current tool outputs.
+    """Remove ended turns, shorten tool outputs, then fold fully completed active batches.
 
     Even an unusually large latest ended turn may be summarized to let a short
-    follow-up proceed. Tool IDs/arguments remain exact; no execution is replayed.
+    follow-up proceed. Tool batches are kept intact or represented as historical excerpts; no execution is replayed.
     Legacy messages without a turn ID remain mandatory rather than risk splitting
     a chain whose boundary is unknown.
     """
@@ -363,6 +402,8 @@ def project_context(events, current_turn, system_prompt, tools, context_window, 
         return result
 
     retained = list(groups)
+    folded_batches = []
+    active_summary = None
     removed = []
     retained_cost = sum(_message_cost(group['messages']) for group in retained)
     retained_count = sum(len(group['messages']) for group in retained)
@@ -430,12 +471,58 @@ def project_context(events, current_turn, system_prompt, tools, context_window, 
             shortened = list(changes.values())
             if estimate <= budget:
                 break
+            # Arguments can dominate the window after many successful actions.
+            # Replace complete oldest batches with a bounded historical message.
+            # The current user instructions and all unpaired messages stay exact.
+            if active:
+                original_results = {id(message): content for message, _, content in originals}
+                batches = list(_completed_batches(active))
+                original_messages = list(active['messages'])
+                original_sequences = list(active['sequences'])
+                removed_indexes = set()
+                summary_position = batches[0][0] if batches else 0
+                # Remove one whole batch at a time; only materialize the
+                # new list once the remaining cost leaves room for a summary.
+                for start, end in batches:
+                    historical = [original_messages[start]]
+                    for message in original_messages[start + 1:end]:
+                        historical.append(dict(message, content=original_results[id(message)]))
+                    folded_batches.append((historical, original_sequences[start:end]))
+                    removed_indexes.update(range(start, end))
+                    retained_cost -= _message_cost(original_messages[start:end])
+                    retained_count -= end - start
+                    estimate = estimate_with_summary(summary)
+                    if estimate + 240 > budget and (start, end) != batches[-1]:
+                        continue
+                    for limit in (min(2048, max(384, budget // 6)), 384):
+                        note = {'role': 'user', 'content': _active_summary(folded_batches, limit)}
+                        note_cost = _message_cost([note])
+                        retained_cost += note_cost
+                        retained_count += 1
+                        estimate = estimate_with_summary(summary)
+                        if estimate <= budget:
+                            active_summary = note['content']
+                            remaining_messages = [msg for i, msg in enumerate(original_messages)
+                                                  if i not in removed_indexes]
+                            active['messages'] = (remaining_messages[:summary_position] + [note]
+                                                  + remaining_messages[summary_position:])
+                            break
+                        retained_cost -= note_cost
+                        retained_count -= 1
+                    if estimate <= budget:
+                        break
+                if folded_batches:
+                    folded_results = {id(original_messages[i]) for i in removed_indexes}
+                    shortened = [change for key, change in changes.items() if key not in folded_results]
+            if estimate <= budget:
+                break
             status = {'contextWindow': context_window, 'maxOutputTokens': max_output_tokens,
                       'inputBudget': actual_budget, 'estimatedInputTokens': math.ceil(estimate * calibration),
                       'rawEstimatedInputTokens': estimate, 'calibrationFactor': calibration,
-                      'source': 'estimate', 'compacted': bool(checkpoint or removed or shortened),
-                      'compressedToolResults': len(shortened)}
-            error = ModelError('context_limit', 'Current instructions, tool arguments and required execution status still exceed the configured context after compaction; use a shorter task or read source documents in sections. Set the window to the actual model-service limit.', False)
+                      'source': 'estimate', 'compacted': bool(checkpoint or removed or shortened or folded_batches),
+                      'compressedToolResults': len(shortened),
+                      'compactedToolBatches': len(folded_batches)}
+            error = ModelError('context_limit', 'Current instructions, tool definitions and required execution status still exceed the configured context after compaction; use a shorter task or read source documents in sections. Set the window to the actual model-service limit.', False)
             error.context_status = status
             raise error
         retained.remove(oldest)
@@ -457,8 +544,9 @@ def project_context(events, current_turn, system_prompt, tools, context_window, 
     status = {'contextWindow': context_window, 'maxOutputTokens': max_output_tokens,
               'inputBudget': actual_budget, 'estimatedInputTokens': math.ceil(estimate * calibration),
               'rawEstimatedInputTokens': estimate, 'calibrationFactor': calibration,
-              'source': 'estimate', 'compacted': bool(checkpoint or removed or shortened),
-              'compressedToolResults': len(shortened)}
+              'source': 'estimate', 'compacted': bool(checkpoint or removed or shortened or folded_batches),
+              'compressedToolResults': len(shortened),
+              'compactedToolBatches': len(folded_batches)}
     projected_messages = flatten(retained, summary)
     status['breakdown'] = {
         'systemBytes': _message_cost(prefix[:int(bool(system_prompt))]),
@@ -466,10 +554,12 @@ def project_context(events, current_turn, system_prompt, tools, context_window, 
         'messageBytes': _message_cost(projected_messages[int(bool(system_prompt)):]),
     }
     facts = None
-    if removed or shortened:
-        facts = {'summary': summary or TOOL_NOTICE, 'removedTurns': len(removed),
+    if removed or shortened or folded_batches:
+        facts = {'summary': summary or active_summary or TOOL_NOTICE, 'removedTurns': len(removed),
                  'removedMessages': sum(len(g['messages']) for g in removed),
                  'retainedTurns': len(retained), 'summaryTruncated': truncated,
                  'detailsMayBeLost': True, 'originalJournalPreserved': True,
-                 'compressedToolResults': len(shortened), 'toolResults': shortened}
+                 'compressedToolResults': len(shortened), 'toolResults': shortened,
+                 'compactedToolBatches': len(folded_batches),
+                 'compactedBatchSourceSeqs': [seqs for _, seqs in folded_batches]}
     return projected_messages, status, facts

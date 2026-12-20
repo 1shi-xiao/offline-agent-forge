@@ -39,7 +39,7 @@ class AgentLoop:
         self._context_snapshot = {'contextWindow': context_window, 'maxOutputTokens': max_output_tokens,
                                   'inputBudget': input_budget(context_window, max_output_tokens),
                                   'estimatedInputTokens': 0, 'source': 'estimate', 'compacted': False,
-                                  'compressedToolResults': 0}
+                                  'compressedToolResults': 0, 'compactedToolBatches': 0}
         for event in reversed(self.journal.events()):
             data = event['data']
             if event['type'] == 'model.usage' and 'usage' not in self._context_snapshot:
@@ -47,7 +47,7 @@ class AgentLoop:
             elif event['type'] == 'context.status':
                 if (data.get('contextWindow') == context_window
                         and data.get('inputBudget') == self._context_snapshot['inputBudget']):
-                    for key in ('estimatedInputTokens', 'compacted', 'compressedToolResults',
+                    for key in ('estimatedInputTokens', 'compacted', 'compressedToolResults', 'compactedToolBatches',
                                 'rawEstimatedInputTokens', 'calibrationFactor', 'calibrationSamples', 'breakdown'):
                         if key in data:
                             self._context_snapshot[key] = copy.deepcopy(data[key])
@@ -72,7 +72,8 @@ class AgentLoop:
                 self._context_snapshot = dict(contextWindow=context_window, maxOutputTokens=max_output_tokens,
                                               source="estimate",
                                               inputBudget=input_budget(context_window, max_output_tokens),
-                                              estimatedInputTokens=0, compacted=False, compressedToolResults=0)
+                                              estimatedInputTokens=0, compacted=False, compressedToolResults=0,
+                                              compactedToolBatches=0)
         finally:
             self._running.release()
 

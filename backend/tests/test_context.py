@@ -417,6 +417,38 @@ class ContextTests(unittest.TestCase):
         self.assertEqual([m['tool_call_id'] for m in active if m['role'] == 'tool'], ['a', 'b'])
         self.assertEqual(len(self.events('model.usage')), 3)
 
+    def test_large_active_arguments_fold_old_completed_batches_without_reexecution(self):
+        class Tool:
+            name = 'write'
+            def __init__(self):
+                self.calls = []
+            def schema(self):
+                return {'type': 'function', 'function': {'name': self.name}}
+            def execute(self, args, cancel):
+                self.calls.append(args)
+                return {'exitCode': 0, 'path': args['path']}
+        def call(index):
+            return {'role': 'assistant', 'content': None, 'tool_calls': [
+                {'id': str(index), 'type': 'function', 'function': {
+                    'name': 'write', 'arguments': json.dumps({
+                        'path': 'part-%d.txt' % index, 'text': 'x' * 900})}}]}
+        tool = Tool()
+        model = Model([call(i) for i in range(8)] + [assistant()])
+        loop = AgentLoop(self.journal, model, [tool], context_window=3072, max_output_tokens=256)
+        self.assertEqual(loop.run('Write each part exactly once', threading.Event())['state'], 'completed')
+        self.assertEqual([entry['path'] for entry in tool.calls], ['part-%d.txt' % i for i in range(8)])
+        messages = model.requests[-1]
+        self.assertIn({'role': 'user', 'content': 'Write each part exactly once'}, messages)
+        self.assertTrue(any('completed batches summarized' in (m.get('content') or '') for m in messages))
+        self.assertEqual(messages[-2], call(7))
+        self.assertEqual(messages[-1]['tool_call_id'], '7')
+        self.assertEqual(len([m for m in self.journal.messages() if m['role'] == 'tool']), 8)
+        status = loop.context_status()
+        self.assertGreater(status['compactedToolBatches'], 0)
+        self.assertLessEqual(status['estimatedInputTokens'], status['inputBudget'])
+        self.assertEqual(status['estimatedInputTokens'], estimate_request_tokens(messages, [tool.schema()]))
+        self.assertTrue(self.events('context.compacted')[-1]['compactedBatchSourceSeqs'])
+
     def test_restart_rebuilds_projection_and_status_and_reconfigures_atomically(self):
         for i in range(5):
             self.old_turn('past-%d' % i, 'x' * 250)

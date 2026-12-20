@@ -490,9 +490,12 @@
         text('context-note','已保存语义摘要。下次请求与恢复会话时使用摘要，原始记录保留。');
       }
       if (event.type === 'context.compacted') {
-        text('context-note',event.data.compressedToolResults > 0 ?
-          '已缩短本轮 ' + event.data.compressedToolResults + ' 条已完成工具输出' + (event.data.removedTurns > 0 ? '及较早历史' : '') + '。原始记录保留，摘录可能遗漏细节；可按章节继续读取，不必重复修改文件。' :
-          '已压缩较早历史。原始记录保留，摘要可能遗漏细节；重要要求可在新消息中再次说明。');
+        var batchCount = event.data.compactedToolBatches || 0;
+        var compactedParts = [];
+        if (event.data.removedTurns > 0) { compactedParts.push('较早历史'); }
+        if (event.data.compressedToolResults > 0) { compactedParts.push(event.data.compressedToolResults + ' 条工具输出'); }
+        if (batchCount > 0) { compactedParts.push('本轮 ' + batchCount + ' 批已完成工具调用'); }
+        text('context-note', '已压缩' + compactedParts.join('、') + '。原始记录保留，摘要可能遗漏细节。');
       }
       if (event.type === 'turn.notice' || event.type === 'agent.reminder') {
         if (event.type === 'turn.notice') { finishStream(false); }
