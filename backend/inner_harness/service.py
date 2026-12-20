@@ -96,10 +96,11 @@ class AgentService:
         tools = [PlanTool(journal)]
         if not self.allow_code:
             return tools
-        from .tools import PythonTool, ShellTool
+        from .tools import PythonTool, ShellTool, WorkspaceFileTool
         limits = self.config.get('limits', {})
         args = (self.executor, workspace, limits.get('tool_timeout', 20), limits.get('output_limit', 32768))
         tools.append(PythonTool(*args))
+        tools.extend(WorkspaceFileTool(name, *args) for name in WorkspaceFileTool.definitions)
         if (self.config.get('allow_shell_execution') is True
                 and getattr(self.executor, 'sandbox_mode', 'off') != 'off'
                 and callable(getattr(self.executor, 'execute_shell', None))):

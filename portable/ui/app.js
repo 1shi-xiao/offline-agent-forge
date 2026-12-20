@@ -309,6 +309,9 @@
       if (result.cancelled) { detail += ' · 已取消'; }
       if (result.timedOut) { detail += ' · 超时'; }
       output = (result.stdout ? '输出\n' + bounded(result.stdout,6000) : '') + (result.stderr ? '\n错误输出\n' + bounded(result.stderr,6000) : '');
+      if (result.fileResult) {
+        output = bounded(JSON.stringify(result.fileResult, null, 2), 6000);
+      }
     } else if (event.type === 'turn.end') {
       title = stateLabel(data.state);
       detail = data.stop && typeof data.stop.message === 'string' ? bounded(data.stop.message,1800) : data.error ? errorMessage(data.error) :

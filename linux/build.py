@@ -16,7 +16,7 @@ PACKAGE_ROOT='InnerHarness-offline-0.1.0-linux-x86_64'
 spec=importlib.util.spec_from_file_location('linux_package_verify',Path(__file__).with_name('verify.py'))
 verify=importlib.util.module_from_spec(spec);spec.loader.exec_module(verify)
 BACKEND=('__init__.py','context.py','errors.py','executor.py','http_server.py','journal.py','loop.py',
-         'model.py','service.py','stopping.py','task_catalog.py','tools.py','sandbox/__init__.py',
+         'model.py','service.py','stopping.py','task_catalog.py','tools.py','workspace_files.py','sandbox/__init__.py',
          'platforms/__init__.py','platforms/base.py','platforms/file_lock.py','platforms/linux.py',
          'platforms/linux_file_lock.py','platforms/win7.py','platforms/win10.py','platforms/windows.py','platforms/win_file_lock.py')
 CORE_TESTS=('context','executor','http','integration','journal','loop','model','sandbox','sandbox_errors','service','stopping','streaming','task_catalog','workspace')

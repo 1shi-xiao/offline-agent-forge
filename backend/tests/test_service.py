@@ -74,6 +74,24 @@ class ServiceTests(unittest.TestCase):
         self.service.submit(third, 'different model')
         self.assertEqual(self.wait_idle(third)['context']['calibrationSamples'], 0)
 
+    def test_workspace_file_tools_are_registered_with_execution_and_follow_workspace(self):
+        class Executor:
+            sandbox_mode = 'workspace-write'
+        with patch.object(AgentService, '_inspect_runtime', return_value={}):
+            enabled = AgentService({'allow_code_execution': True}, Path(self.temp.name) / 'files',
+                                   model=self.model, executor=Executor())
+        self.addCleanup(enabled.close)
+        session = enabled.create_session(workspace=str(self.workspace))['sessionId']
+        names = {'list_dir', 'read_file', 'search_files', 'write_file', 'edit_file'}
+        tools = enabled._load(session)['loop'].tools
+        self.assertTrue(names <= set(tools))
+        other = Path(self.temp.name) / 'other'
+        other.mkdir()
+        enabled.set_workspace(session, str(other))
+        self.assertTrue(all(tools[name].workspace == other.resolve() for name in names))
+        disabled = self.service.create_session(workspace=str(self.workspace))['sessionId']
+        self.assertTrue(names.isdisjoint(self.service._load(disabled)['loop'].tools))
+
     def test_submit_runs_async_and_rejects_same_session_concurrency(self):
         session = self.service.create_session(workspace=str(self.workspace))
         session_id = session["sessionId"]

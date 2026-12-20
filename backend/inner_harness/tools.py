@@ -1,3 +1,5 @@
+import json
+import re
 from pathlib import Path
 from .executor import SHELL_TOOL_NAME
 
@@ -117,3 +119,101 @@ class ShellTool:
             return {'error': {'kind': 'invalid_workdir', 'message': 'Choose an existing directory in the task workspace'}}
         return self.executor.execute_shell(arguments['command'], workspace, workdir, cancel,
                                            self.timeout, self.output_limit)
+
+
+class WorkspaceFileTool:
+    """Invoke a fixed filesystem worker inside the configured execution scope."""
+    definitions = {
+        'list_dir': ('List immediate entries, sorted by directory and name. Paginate with offset and limit.',
+                     {'offset': {'type': 'integer', 'minimum': 0},
+                      'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100}},
+                     []),
+        'read_file': ('Read a UTF-8 text file by line range; returns its full-file SHA256 for editing. '
+                      'For binary, Office or large files use execute_python.',
+                      {'start_line': {'type': 'integer', 'minimum': 1},
+                       'max_lines': {'type': 'integer', 'minimum': 1, 'maximum': 1000}},
+                      []),
+        'search_files': ('Find literal, case-sensitive text in UTF-8 files under a directory or in one file.',
+                         {'query': {'type': 'string', 'minLength': 1, 'maxLength': 256},
+                          'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100}},
+                         ['query']),
+        'write_file': ('Create a UTF-8 text file in an existing folder, or replace an existing file using '
+                       'its expected_sha256 from read_file. For binary output use execute_python.',
+                       {'text': {'type': 'string'}, 'expected_sha256': {'type': 'string', 'pattern': '^[a-f0-9]{64}$'}},
+                       ['text']),
+        'edit_file': ('Replace exactly one occurrence of old_text with new_text. Requires the full-file '
+                      'expected_sha256 from read_file; reread on conflict.',
+                      {'old_text': {'type': 'string', 'minLength': 1}, 'new_text': {'type': 'string'},
+                       'expected_sha256': {'type': 'string', 'pattern': '^[a-f0-9]{64}$'}},
+                      ['old_text', 'new_text', 'expected_sha256']),
+    }
+
+    def __init__(self, name, executor, workspace, timeout=20, output_limit=32768):
+        self.name = name
+        self.executor = executor
+        self.workspace = workspace
+        self.timeout = timeout
+        self.output_limit = output_limit
+
+    def schema(self):
+        description, properties, required = self.definitions[self.name]
+        return {'type': 'function', 'function': {
+            'name': self.name, 'description': description,
+            'parameters': {'type': 'object', 'properties': dict(properties, path={
+                'type': 'string', 'description': 'Workspace-relative path; use . for the root directory.'}),
+                'required': ['path'] + required, 'additionalProperties': False}}}
+
+    def execute(self, arguments, cancel):
+        from .workspace_files import FileProblem, checked_path
+        schema = self.schema()['function']['parameters']
+        properties = schema['properties']
+        def error(kind, message):
+            return {'error': {'kind': kind, 'message': message}}
+        if not isinstance(arguments, dict) or set(arguments) - set(properties) or set(schema['required']) - set(arguments):
+            return error('invalid_arguments', 'Missing required parameters or unexpected parameters')
+        for key, value in arguments.items():
+            rule = properties[key]
+            if rule['type'] == 'integer':
+                valid = type(value) is int and rule['minimum'] <= value <= rule.get('maximum', 2147483647)
+            else:
+                valid = (isinstance(value, str) and rule.get('minLength', 0) <= len(value)
+                         <= rule.get('maxLength', 1024*1024) and
+                         ('pattern' not in rule or re.fullmatch(rule['pattern'], value) is not None))
+            if not valid:
+                return error('invalid_arguments', 'Invalid parameter: ' + key)
+        if cancel.is_set():
+            return error('cancelled', 'File operation cancelled')
+        writing = self.name in ('write_file', 'edit_file')
+        if writing and getattr(self.executor, 'sandbox_mode', 'off') == 'read-only':
+            return error('permission_denied', 'Read-only execution mode')
+        try:
+            root = Path(self.workspace).absolute()
+            path = checked_path(root, arguments['path'])
+            if writing and (path == root or not path.parent.is_dir()):
+                return error('invalid_path', 'Choose a file in an existing workspace directory')
+            data = json.dumps(arguments, ensure_ascii=True, allow_nan=False)
+            source = Path(__file__).with_name('workspace_files.py').read_text(encoding='utf-8')
+            code = source + '\nrun({!r}, {!r}, json.loads({!r}), {!r})\n'.format(
+                str(root), self.name, data, self.output_limit)
+            if len(code.encode('utf-8')) > 256 * 1024:
+                return error('invalid_arguments', 'File operation arguments exceed the execution limit')
+        except (FileProblem, OSError, ValueError, UnicodeError) as exc:
+            return error('invalid_path', str(exc) if isinstance(exc, FileProblem) else 'Invalid workspace path')
+        execution = {'encoding': 'utf-8'}
+        # On Windows 7 the write labels on existing subdirectories can differ
+        # from the root label. Prepare the parent of this particular target.
+        if writing and SHELL_TOOL_NAME == 'cmd' and path.parent != root:
+            execution['write_scope'] = path.parent
+        result = self.executor.execute(code, root, cancel, self.timeout, self.output_limit, **execution)
+        if result.get('errorKind') or result.get('exitCode') != 0:
+            return result
+        try:
+            if result.get('truncated'):
+                raise ValueError()
+            parsed = json.loads(result['stdout'])
+            if not isinstance(parsed, dict) or set(parsed) not in ({'fileResult'}, {'error'}):
+                raise ValueError()
+        except (KeyError, TypeError, ValueError):
+            return dict(result, error={'kind': 'file_protocol_error', 'message': 'File worker returned invalid output'})
+        # Keep one copy of the result and the execution status in the context.
+        return dict(result, stdout='', **parsed)

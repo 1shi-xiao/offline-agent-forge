@@ -37,9 +37,9 @@ OVERLAY_FILES = {
     'verify.cmd': 'verify.cmd',
 }
 BACKEND_FILES = ('inner_harness/model.py', 'inner_harness/loop.py',
-                 'inner_harness/context.py', 'inner_harness/stopping.py', 'inner_harness/executor.py', 'inner_harness/tools.py', 'inner_harness/sandbox/__init__.py',
+                 'inner_harness/context.py', 'inner_harness/workspace_files.py', 'inner_harness/stopping.py', 'inner_harness/executor.py', 'inner_harness/tools.py', 'inner_harness/sandbox/__init__.py',
                  'inner_harness/service.py', 'inner_harness/http_server.py', 'inner_harness/task_catalog.py',
-                 'tests/test_context.py', 'tests/test_stopping.py', 'tests/test_model.py', 'tests/test_sandbox.py', 'tests/test_sandbox_errors.py', 'tests/test_integration.py',
+                 'tests/test_context.py', 'tests/test_executor.py', 'tests/test_stopping.py', 'tests/test_model.py', 'tests/test_sandbox.py', 'tests/test_sandbox_errors.py', 'tests/test_integration.py',
                  'tests/test_streaming.py', 'tests/test_workspace.py', 'tests/test_loop.py',
                  'tests/test_service.py', 'tests/test_http.py', 'tests/test_task_catalog.py', 'demo.py', 'README.md', 'config.example.json')
 

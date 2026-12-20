@@ -92,6 +92,31 @@ print(json.dumps({'denied':denied,'read':outside.read_text(),'temp':tempfile.get
     def run_code(self, code, **options):
         return self.executor(**options).execute(code, self.workspace, threading.Event(), timeout=10)
 
+    def test_workspace_file_tools_use_native_sandbox_and_nested_scope(self):
+        from inner_harness.tools import WorkspaceFileTool
+        executor = self.executor()
+        folder = self.workspace / 'nested'
+        folder.mkdir()
+        path = folder / 'fixture.txt'
+        path.write_bytes(b'old value')
+        def call(name, **args):
+            tool = WorkspaceFileTool(name, executor, self.workspace, 10, 32768)
+            result = tool.execute(args, threading.Event())
+            self.assertIsNone(result.get('errorKind'), result)
+            self.assertNotIn('error', result, result)
+            self.assertTrue(result['sandbox']['enforced'], result)
+            return result['fileResult']
+        old = call('read_file', path='nested/fixture.txt')
+        result = call('edit_file', path='nested/fixture.txt', old_text='old', new_text='new',
+                      expected_sha256=old['sha256'])
+        self.assertEqual(path.read_bytes(), b'new value')
+        self.assertEqual(call('read_file', path='nested/fixture.txt')['sha256'], result['sha256'])
+        self.assertTrue(call('write_file', path='nested/new.txt', text='new')['created'])
+        readonly = WorkspaceFileTool('write_file', self.executor(sandbox_mode='read-only'),
+                                    self.workspace, 10, 32768)
+        self.assertEqual(readonly.execute({'path': 'denied.txt', 'text': 'no'}, threading.Event())
+                         ['error']['kind'], 'permission_denied')
+
     def test_requested_missing_runner_never_runs_code(self):
         result = self.run_code("open('must-not-exist','w').write('bad')", sandbox_runner=self.root / 'missing.exe')
         self.assertEqual(result['errorKind'], 'sandbox_unavailable')
