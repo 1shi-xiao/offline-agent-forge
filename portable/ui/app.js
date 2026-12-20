@@ -11,6 +11,7 @@
   var catalogView = 'active', catalogQuery = '', catalogSequence = 0, catalogPending = false, searchTimer = null;
   var metadataPending = false, renaming = false, renameComposing = false, currentArchived = false;
   var inspectorOpen = false, navigationOpen = false;
+  var permissionMode = 'auto', permissionPending = false;
   var catalogSupported = false;
   var knowledgeOpen = false, knowledgePending = false, knowledgeRevision = 0, knowledgeRecord = null, knowledgeOffset = null, knowledgeOwner = '', knowledgeQuery = '';
   var skillsOpen = false, skillsPending = false, skillRevision = 0, skillRows = {}, skillRecord = null;
@@ -36,7 +37,7 @@
     window.InnerHarnessMarkdown.render(target, bounded(value));
   }
   function controls() {
-    var locked = !ready || busy || pending || exitPending || stopped || editingSettings || workspacePending || setupPending || metadataPending || renaming;
+    var locked = !ready || busy || pending || permissionPending || exitPending || stopped || editingSettings || workspacePending || setupPending || metadataPending || renaming;
     var folderLocked = !workspaceReady || !selectedWorkspace || el('workspace-path').value.replace(/^\s+|\s+$/g,'') !== selectedWorkspace;
     el('send-button').disabled = locked || folderLocked || currentArchived;
     el('task-input').disabled = locked || folderLocked || currentArchived;
@@ -52,7 +53,7 @@
     el('tasks-archived').disabled = el('tasks-active').disabled;
     el('task-more').disabled = catalogPending || !ready || exitPending || stopped;
     var record = taskRecords[currentId] || {};
-    var actionLocked = !ready || !currentId || busy || pending || metadataPending || workspacePending || setupPending || editingSettings || exitPending || stopped || record.readOnly;
+    var actionLocked = !ready || !currentId || busy || pending || permissionPending || metadataPending || workspacePending || setupPending || editingSettings || exitPending || stopped || record.readOnly;
     el('task-rename').disabled = actionLocked || renaming;
     el('task-pin').disabled = actionLocked || renaming || currentArchived;
     el('task-archive').disabled = actionLocked || renaming;
@@ -63,10 +64,12 @@
     el('cancel-button').disabled = cancelling || pending;
     text('cancel-button', cancelling ? '正在停止…' : '停止任务');
     el('exit-app').disabled = !token || exitPending || stopped;
-    el('model-settings').disabled = !ready || busy || pending || workspacePending || setupPending || metadataPending || renaming || exitPending || stopped;
+    el('model-settings').disabled = !ready || busy || pending || permissionPending || workspacePending || setupPending || metadataPending || renaming || exitPending || stopped;
     el('workspace-pick').disabled = locked || currentArchived;
     el('workspace-apply').disabled = locked || currentArchived;
     el('workspace-path').disabled = locked || currentArchived;
+    el('permission-readonly').checked = permissionMode === 'readonly';
+    el('permission-readonly').disabled = locked || currentArchived;
     var knowledgeLocked = locked || !currentId || !workspaceReady || currentArchived;
     if ((knowledgeLocked || knowledgeOwner !== currentId + '|' + selectedWorkspace) && knowledgeOpen) { closeKnowledge(); }
     el('knowledge-load').disabled = knowledgeLocked || knowledgePending;
@@ -561,6 +564,7 @@
         if (typeof status.busy !== 'boolean' || !Array.isArray(status.artifacts)) { retry({kind:'invalid_status',message:'任务状态暂时无法同步。'},epoch); return; }
         var wasBusy = (taskRecords[id] || {}).busy === true;
         busy = status.busy; cancelling = busy && status.state === 'cancel_requested';
+        if (!permissionPending) { permissionMode = status.permissionMode === 'readonly' ? 'readonly' : 'auto'; }
         if (!workspacePending) {
           workspaceReady = status.workspaceSelected === true && status.workspaceReady === true;
           if (status.workspaceSelected === false) { setWorkspaceDisplay('',true); }
@@ -579,7 +583,7 @@
     });
   }
   function resetSession(id, startPoll) {
-    closeKnowledge();
+    closeKnowledge(); permissionMode = 'auto'; permissionPending = false;
     finishStream(true); streamId = '';
     generation += 1; currentId = id; cursor = 0; polling = false; artifactSignature = '';
     busy = !!id && startPoll; pending = false; cancelling = false; messageCount = 0; stepCount = 0;
@@ -598,18 +602,21 @@
     if (startPoll) { poll(generation); }
   }
   function createSession(callback) {
-    if (exitPending || stopped || metadataPending || renaming || busy || pending || workspacePending || editingSettings) { return; }
+    if (exitPending || stopped || metadataPending || renaming || busy || pending || permissionPending || workspacePending || editingSettings) { return; }
     if (!workspaceReady || !selectedWorkspace || el('workspace-path').value.replace(/^\s+|\s+$/g,'') !== selectedWorkspace) {
       taskError('请先选择并应用工作文件夹。'); controls(); return;
     }
     pending = true; controls();
     var epoch = generation;
-    request('POST','/v1/sessions',{workspace:selectedWorkspace},function (error,result) {
+    var createPayload = {workspace:selectedWorkspace};
+    if (permissionMode === 'readonly') { createPayload.permission_mode = 'readonly'; }
+    request('POST','/v1/sessions',createPayload,function (error,result) {
       if (epoch !== generation) { return; }
       pending = false;
       if (error) { if (error.kind === 'workspace_unavailable' || error.kind === 'workspace_required') { workspaceReady = false; } taskError(errorMessage(error)); controls(); return; }
       if (!/^[a-f0-9]{32}$/.test(result.sessionId || '')) { taskError('本机服务返回的任务编号无效。'); controls(); return; }
       addSession(result.sessionId,result); resetSession(result.sessionId,false);
+      permissionMode = result.permissionMode === 'readonly' ? 'readonly' : 'auto';
       if (result.workspace) { setWorkspaceDisplay(result.workspace); }
       workspaceReady = result.workspaceReady === true; controls();
       if (callback) { callback(); } else { el('task-input').focus(); poll(generation); }
@@ -618,7 +625,7 @@
   }
   function send(supplied) {
     var prompt = (typeof supplied === 'string' ? supplied : el('task-input').value).replace(/^\s+|\s+$/g,'');
-    if (!prompt || !ready || busy || pending || exitPending || stopped || workspacePending || editingSettings || metadataPending || renaming || currentArchived) { return; }
+    if (!prompt || !ready || busy || pending || permissionPending || exitPending || stopped || workspacePending || editingSettings || metadataPending || renaming || currentArchived) { return; }
     if (!workspaceReady || !selectedWorkspace) { taskError('请先选择并应用工作文件夹。'); controls(); return; }
     if (el('workspace-path').value.replace(/^\s+|\s+$/g,'') !== selectedWorkspace) {
       taskError('文件夹路径尚未应用，请先点击“应用路径”，再发送任务。'); return;
@@ -738,6 +745,22 @@
   if (!probe || !('responseType' in probe) || !window.Blob || !window.JSON || !window.history || !window.history.replaceState || !el('task-form').addEventListener || !('textContent' in el('messages')) || (!window.navigator.msSaveOrOpenBlob && !(window.URL && window.URL.createObjectURL && 'download' in document.createElement('a')))) {
     token = ''; show('unsupported',true); show('auth-panel',false); text('connection-status','请使用控制台'); return;
   }
+  el('permission-readonly').addEventListener('change',function () {
+    var mode = el('permission-readonly').checked ? 'readonly' : 'auto';
+    if (el('permission-readonly').disabled || permissionPending) { controls(); return; }
+    if (!currentId) { permissionMode=mode; controls(); return; }
+    generation += 1; polling=false;
+    if (timer !== null) { window.clearTimeout(timer); timer=null; }
+    permissionPending=true; controls();
+    var epoch=generation;
+    request('POST','/v1/sessions/'+currentId+'/permission',{mode:mode},function(error,result) {
+      if (epoch!==generation) { return; }
+      permissionPending=false;
+      if (error) { taskError(errorMessage(error)); }
+      else { permissionMode=result.permissionMode === 'readonly' ? 'readonly' : 'auto'; taskError(''); }
+      controls(); poll(epoch);
+    });
+  });
   el('knowledge-load').addEventListener('click',function () {
     if (!el('knowledge-load').disabled) { loadKnowledge(false); }
   });
@@ -921,8 +944,8 @@
   el('task-input').addEventListener('compositionstart',function () { composing = true; });
   el('task-input').addEventListener('compositionend',function () { composing = false; });
   el('task-input').addEventListener('keydown',function (event) { if (event.keyCode === 13 && !event.shiftKey && !event.isComposing && !composing) { event.preventDefault(); send(); } });
-  el('new-task').addEventListener('click',function () { if (ready && !busy && !pending && !metadataPending && !renaming) { createSession(); } });
-  el('session-select').addEventListener('change',function () { if (ready && !busy && !pending && !metadataPending && !renaming && !workspacePending && !editingSettings && known[this.value]) { resetSession(this.value,true); } });
+  el('new-task').addEventListener('click',function () { if (ready && !busy && !pending && !permissionPending && !metadataPending && !renaming) { createSession(); } });
+  el('session-select').addEventListener('change',function () { if (ready && !busy && !pending && !permissionPending && !metadataPending && !renaming && !workspacePending && !editingSettings && known[this.value]) { resetSession(this.value,true); } });
   el('task-search').addEventListener('input',function () {
     if (!ready || exitPending || stopped) { return; }
     catalogQuery=this.value.replace(/^\s+|\s+$/g,''); catalogSequence+=1; catalogPending=true; controls();

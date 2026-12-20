@@ -40,8 +40,14 @@ class FakeService:
     def delete_knowledge(self, session_id, identifier):
         return {'deleted': identifier}
 
-    def create_session(self, workspace):
-        return {'sessionId': 's1'}
+    def set_permission_mode(self, session_id, mode):
+        return {'sessionId':session_id,'permissionMode':mode}
+
+    def create_session(self, workspace, permission_mode='auto'):
+        result = {'sessionId': 's1'}
+        if permission_mode != 'auto':
+            result['permissionMode'] = permission_mode
+        return result
 
     def submit(self, session_id, text):
         if session_id != 's1':
@@ -138,6 +144,14 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.json_request('GET', route+'/abc'), (200, {'id':'abc'}))
         self.assertEqual(self.json_request('DELETE', route+'/abc'), (200, {'deleted':'abc'}))
         self.assertEqual(self.json_request('GET', route, headers={'Authorization':'Bearer wrong'})[0], 401)
+
+    def test_permission_mode_routes(self):
+        self.assertEqual(self.json_request('POST', '/v1/sessions',
+                         {'workspace': str(self.root), 'permission_mode': 'readonly'}),
+                         (201, {'sessionId': 's1', 'permissionMode': 'readonly'}))
+        self.assertEqual(self.json_request('POST', '/v1/sessions/s1/permission', {'mode':'readonly'}),
+                         (200, {'sessionId':'s1','permissionMode':'readonly'}))
+        self.assertEqual(self.json_request('POST', '/v1/sessions/s1/permission', {'mode':'auto','extra':1})[0], 400)
 
     def test_routes_submit_status_cancel_events(self):
         self.assertEqual(self.json_request('POST', '/v1/sessions', {'workspace': str(self.root)}), (201, {'sessionId': 's1'}))

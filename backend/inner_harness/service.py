@@ -95,16 +95,27 @@ class AgentService:
         if self._closed:
             raise BackendError("service_closed", "Service is shutting down", 503)
 
-    def _task_tools(self, workspace, journal):
+    def _task_tools(self, workspace, journal, permission_mode="auto"):
         from .tools import PlanTool, SkillTool, KnowledgeTool
         tools = [PlanTool(journal), SkillTool(self._skills)]
+        readonly = permission_mode == 'readonly'
         tools.extend(KnowledgeTool(name, self._knowledge, workspace, journal.session_id)
-                     for name in KnowledgeTool.definitions)
+                     for name in KnowledgeTool.definitions
+                     if not readonly or name in ('recall_memory','query_notes','read_note'))
         if not self.allow_code:
             return tools
         from .tools import PythonTool, ShellTool, WorkspaceFileTool
         limits = self.config.get('limits', {})
         args = (self.executor, workspace, limits.get('tool_timeout', 20), limits.get('output_limit', 32768))
+        if readonly:
+            # Keep the normal executor untouched; fixed file readers use a
+            # per-task restricted scope. No arbitrary Python or shell schema.
+            import copy
+            reader = copy.copy(self.executor)
+            reader.sandbox_mode = 'read-only'
+            read_args = (reader,) + args[1:]
+            tools.extend(WorkspaceFileTool(name, *read_args) for name in ('list_dir','read_file','search_files'))
+            return tools
         tools.append(PythonTool(*args))
         tools.extend(WorkspaceFileTool(name, *args) for name in WorkspaceFileTool.definitions)
         if (self.config.get('allow_shell_execution') is True
@@ -112,6 +123,21 @@ class AgentService:
                 and callable(getattr(self.executor, 'execute_shell', None))):
             tools.append(ShellTool(*args))
         return tools
+
+    def _task_prompt(self, workspace, permission_mode):
+        prompt = ("You are a local office agent. Use only installed capabilities. "
+                  "Never install dependencies. Missing modules must be reported.")
+        prompt += '\nExecution policy: ' + json.dumps(self.execution_capability(), ensure_ascii=False)
+        if self.runtime:
+            prompt += '\nObserved runtime: ' + json.dumps(self.runtime, ensure_ascii=False)
+        prompt += '\nWorking directory: ' + str(workspace)
+        if permission_mode == 'readonly':
+            prompt += ('\nTask permission mode: readonly. Inspect files, retrieve knowledge, and produce plans or analysis. '
+                       'Do not modify workspace files, execute scripts or shell commands, or change persistent knowledge.')
+        else:
+            prompt += ('\nRead user files and save outputs relative to this directory. '
+                       'Do not move outputs to the home, install or system directory.')
+        return prompt
 
     def _load(self, session_id):
         self._require_open()
@@ -133,12 +159,9 @@ class AgentService:
             workspace = directory / "workspace"
         journal = Journal(directory, session_id)
         try:
-            tools = self._task_tools(workspace, journal)
-            prompt = "You are a local office agent. Use only installed capabilities. Never install dependencies. Missing modules must be reported."
-            prompt += '\nExecution policy: ' + json.dumps(self.execution_capability(), ensure_ascii=False)
-            if self.runtime:
-                prompt += "\nObserved runtime: " + json.dumps(self.runtime,ensure_ascii=False)
-            prompt += '\nWorking directory: ' + str(workspace) + '\nRead user files and save outputs relative to this directory. Do not move outputs to the home, install or system directory.'
+            mode = metadata.get('permissionMode', 'auto')
+            tools = self._task_tools(workspace, journal, mode)
+            prompt = self._task_prompt(workspace, mode)
             loop = AgentLoop(journal,self.model,tools,system_prompt=prompt,
                              context_window=self.config.get('context_window', 32768),
                              max_output_tokens=self.config.get('max_output_tokens', 4096),
@@ -147,7 +170,7 @@ class AgentService:
             end = [e for e in journal.events() if e["type"] == "turn.end"]
             state = end[-1]["data"]["state"] if end else "idle"
             item = {"loop":loop,"journal":journal,"workspace":workspace,"state":state,
-                    'workspaceSelected': 'workspace' in metadata,
+                    'workspaceSelected': 'workspace' in metadata, 'permissionMode': mode,
                     "busy":False,"cancel":None,"thread":None,
                     "turnId":end[-1]["data"]["turnId"] if end else None,
                     "error":end[-1]["data"].get("error") if end else None}
@@ -256,31 +279,48 @@ class AgentService:
             raise BackendError('workspace_unavailable', 'Working folder is missing or not writable; select an available folder', 409) from None
         return path
 
+    def _write_session_metadata(self, session_id, changes):
+        metadata_path = self.root / session_id / 'session.json'
+        metadata = self._catalog.session_metadata(session_id)
+        metadata.update(changes)
+        temporary = metadata_path.with_name('session.' + uuid.uuid4().hex + '.tmp')
+        try:
+            with temporary.open('x', encoding='utf-8') as output:
+                json.dump(metadata, output, ensure_ascii=False)
+                output.flush()
+                os.fsync(output.fileno())
+            self._catalog.session_metadata(session_id)
+            os.replace(str(temporary), str(metadata_path))
+        finally:
+            if temporary.exists():
+                temporary.unlink()
+
+    def set_permission_mode(self, session_id, mode):
+        if mode not in ('auto','readonly'):
+            raise BackendError('invalid_permission_mode', 'Expected auto or readonly')
+        with self._lock:
+            item = self._load(session_id)
+            if item['busy']:
+                raise BackendError('session_busy', 'Stop the task before changing permissions', 409)
+            if self._catalog.summary(session_id, item['journal'].events())['archived']:
+                raise BackendError('session_archived', 'Restore the task before changing permissions', 409)
+            tools = self._task_tools(item['workspace'], item['journal'], mode)
+            self._write_session_metadata(session_id, {'permissionMode': mode})
+            item['permissionMode'] = mode
+            item['loop'].tools = {tool.name: tool for tool in tools}
+            item['loop'].system_prompt = self._task_prompt(item['workspace'], mode)
+            return {'sessionId': session_id, 'permissionMode': mode}
+
     def set_workspace(self, session_id, workspace):
         with self._lock:
             item = self._load(session_id)
             if item['busy']:
                 raise BackendError('session_busy', 'Stop the task before changing its folder', 409)
             target = self.validate_workspace(workspace)
-            metadata_path = self.root / session_id / 'session.json'
-            metadata = self._catalog.session_metadata(session_id)
-            metadata['workspace'] = str(target)
-            temporary = metadata_path.with_name('session.' + uuid.uuid4().hex + '.tmp')
-            try:
-                with temporary.open('x', encoding='utf-8') as output:
-                    json.dump(metadata, output, ensure_ascii=False)
-                    output.flush()
-                    os.fsync(output.fileno())
-                self._catalog.session_metadata(session_id)
-                os.replace(str(temporary), str(metadata_path))
-            finally:
-                if temporary.exists():
-                    temporary.unlink()
-            old_workspace = item['workspace']
+            self._write_session_metadata(session_id, {'workspace': str(target)})
             item['workspace'] = target
             item['workspaceSelected'] = True
-            item['loop'].system_prompt = item['loop'].system_prompt.replace(
-                '\nWorking directory: ' + str(old_workspace) + '\n', '\nWorking directory: ' + str(target) + '\n')
+            item['loop'].system_prompt = self._task_prompt(target, item['permissionMode'])
             for tool in item['loop'].tools.values():
                 tool.workspace = target
             return {'workspace': str(target), 'sessionId': session_id}
@@ -301,24 +341,24 @@ class AgentService:
                 loop.stream = self.config.get('stream', False)
                 loop.configure_context(self.config.get('context_window', 32768),
                                        self.config.get('max_output_tokens', 4096))
-                loop.tools = {tool.name: tool for tool in self._task_tools(item['workspace'], item['journal'])}
-                # Keep workspace instructions, refresh observed runtime.
-                base = loop.system_prompt.split('\nExecution policy:')[0].split('\nObserved runtime:')[0].split('\nWorking directory:')[0]
-                base += '\nExecution policy: ' + json.dumps(self.execution_capability(), ensure_ascii=False)
-                loop.system_prompt = base + ('\nObserved runtime: ' + json.dumps(self.runtime, ensure_ascii=False) if self.runtime else '')
-                loop.system_prompt += '\nWorking directory: ' + str(item['workspace']) + '\nRead user files and save outputs relative to this directory. Do not move outputs to the home, install or system directory.'
+                loop.tools = {tool.name: tool for tool in self._task_tools(
+                    item['workspace'], item['journal'], item['permissionMode'])}
+                loop.system_prompt = self._task_prompt(item['workspace'], item['permissionMode'])
 
-    def create_session(self, workspace=None):
+    def create_session(self, workspace=None, permission_mode="auto"):
         with self._lock:
             self._require_open()
             if workspace is None:
                 raise BackendError('workspace_required', 'Select and apply a working folder before starting a task', 409)
+            if permission_mode not in ('auto','readonly'):
+                raise BackendError('invalid_permission_mode', 'Expected auto or readonly')
             selected = self.validate_workspace(workspace)
             session_id = uuid.uuid4().hex
             directory = self.root / session_id
             directory.mkdir()
             metadata = {"schemaVersion":1,"sessionId":session_id,"runtime":self.runtime}
             metadata['workspace'] = str(selected)
+            metadata['permissionMode'] = permission_mode
             with (directory / "session.json").open("x",encoding="utf-8") as output:
                 json.dump(metadata,output,ensure_ascii=False)
                 output.flush()
@@ -328,7 +368,7 @@ class AgentService:
             result = self._catalog.summary(session_id, item['journal'].events())
             result.update({"state":"idle","runtime":self.runtime,
                     'workspace': str(self._sessions[session_id]['workspace']),
-                    'workspaceSelected': True, 'workspaceReady': True})
+                    'workspaceSelected': True, 'workspaceReady': True, 'permissionMode': permission_mode})
             return result
 
     def submit(self, session_id, text, workspace=None):
@@ -439,7 +479,7 @@ class AgentService:
                     "error":item["error"],"lastSeq":len(events),"artifacts":files,'stop':item.get('stop'),
                     'context': item['loop'].context_status(),
                     'workspace': str(item['workspace']), 'workspaceSelected': item['workspaceSelected'],
-                    'workspaceReady': workspace_ready})
+                    'workspaceReady': workspace_ready, 'permissionMode': item['permissionMode']})
             return result
 
     def events(self, session_id, after=0):

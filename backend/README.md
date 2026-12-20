@@ -12,6 +12,8 @@ Python 3.7+ 标准库内核；本机 HTTP API、持久会话、OpenAI-compatible
 
 工作区知识库提供可持久保存的记忆和项目笔记。模型通过 `save_memory`、`recall_memory`、`forget_memory`、`save_note`、`query_notes` 和 `read_note` 操作记录，用户可在界面查看、搜索、编辑和删除。使用规范化工作目录标识隔离不同项目，同一目录的各个任务共享。检索采用本地关键词匹配，返回记录 ID、来源任务及时间，笔记正文按需读取。数据保存在 sessions/.knowledge.sqlite3；每个项目最多 1000 条，每条正文最多 16 KiB。历史消息中已经引用的知识仍随原始日志保留。
 
+各任务支持独立的 `permissionMode`（auto 或 readonly），重开会话后恢复。“只读 / 方案模式”仅提供固定文件阅读、搜索、知识检索、技能和任务计划工具，收起脚本、Shell、文件修改与知识写入工具；固定文件读取走只读执行器。运行中的任务须先结束或停止才可切换。模型设置和其他任务不受该会话模式影响。
+
 开启本机执行后提供 `list_dir`、`read_file`、`search_files`、`write_file` 和 `edit_file` 工具。它们通过相同的执行器处理工作区相对路径，支持分页浏览、UTF-8 文本按行读取、字面量搜索、创建文件和精确文本替换。覆盖和编辑需要读取时返回的完整 SHA256，内容发生变更或旧文本不唯一时返回 conflict。拒绝路径越界、链接、设备名和多重硬链接，保留原始换行符。单个文本文件限 1 MiB，工具参数仍受执行器输入上限约束，大文件或二进制文件可使用 Python 工具。只读执行模式禁止写入类工具。
 
 配置 `allow_code_execution` 和 `allow_shell_execution` 均为 `true`，并启用 OS 沙箱后，模型可以在任务工作区前台调用 Shell。Windows 7 使用 `cmd`，较新的 Windows 使用 `pwsh`，Linux 使用 `bash`。每次调用启动新进程，支持各自 Shell 的原生管道和重定向，返回退出码及有上限的 stdout/stderr。工具接受可选 `workdir`，必须是工作区内已有目录。超时和停止沿用执行器的进程树清理。PowerShell 入口优先查找本机 PATH 上安装的 PowerShell 7，再选用系统自带的 Windows PowerShell。Windows 7 系统自带的 PowerShell 在实测环境中无法以受限令牌启动，因此使用系统 `cmd.exe`，输出按系统 OEM 代码页读取。当前范围为前台一次性命令。

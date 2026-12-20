@@ -616,3 +616,27 @@ deleteFact.respond({deleted:factId});
 knowledge.api(knowledgeRoute+'?').respond({records:[],total:0,nextOffset:null});
 assert.equal(knowledge.elements['knowledge-editor'].hidden,true);
 console.log('Workspace knowledge search, record editing and deletion checks passed.');
+
+const readonly = harness();
+readonly.api('/v1/app').respond({configured:true,model:{id:'fixture'},runtime:{},allowCode:true,
+  sessions:[],defaultWorkspace:'D:\\work',defaultWorkspaceReady:true});
+readonly.elements['permission-readonly'].checked=true;
+readonly.elements['permission-readonly'].fire('change');
+readonly.elements['task-input'].value='分析材料';
+readonly.elements['task-form'].fire('submit');
+const createReadonly=readonly.api('/v1/sessions');
+assert.equal(JSON.parse(createReadonly.body).permission_mode,'readonly');
+const readonlyId='d'.repeat(32);
+createReadonly.respond({sessionId:readonlyId,workspace:'D:\\work',workspaceReady:true,permissionMode:'readonly'});
+readonly.api('/messages').respond({state:'running'},202);
+readonly.api('/events?after=0').respond({events:[]});
+readonly.api('/v1/sessions/'+readonlyId).respond({busy:false,state:'completed',workspace:'D:\\work',
+  workspaceSelected:true,workspaceReady:true,permissionMode:'readonly',artifacts:[]});
+assert.equal(readonly.elements['permission-readonly'].checked,true);
+readonly.elements['permission-readonly'].checked=false;
+readonly.elements['permission-readonly'].fire('change');
+const changeReadonly=readonly.api('/permission');
+assert.equal(JSON.parse(changeReadonly.body).mode,'auto');
+changeReadonly.respond({sessionId:readonlyId,permissionMode:'auto'});
+assert.equal(readonly.elements['permission-readonly'].checked,false);
+console.log('Session readonly mode selection and switching checks passed.');

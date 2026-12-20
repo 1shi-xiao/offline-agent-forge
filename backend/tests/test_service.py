@@ -163,6 +163,51 @@ class ServiceTests(unittest.TestCase):
         self.service.delete_knowledge(second, memory['id'])
         self.assertEqual([row['id'] for row in self.service.list_knowledge(first)['records']], [note['id']])
 
+    def test_task_read_only_persists_and_disables_side_effect_tools(self):
+        class Executor:
+            sandbox_mode = 'workspace-write'
+        with patch.object(AgentService, '_inspect_runtime', return_value={}):
+            service = AgentService({'allow_code_execution': True, 'allow_shell_execution': True},
+                                   Path(self.temp.name) / 'readonly-test', model=self.model, executor=Executor())
+        self.addCleanup(service.close)
+        first = service.create_session(workspace=str(self.workspace))['sessionId']
+        second = service.create_session(workspace=str(self.workspace))['sessionId']
+        self.assertEqual(service.set_permission_mode(first, 'readonly')['permissionMode'], 'readonly')
+        readonly = service._load(first)['loop'].tools
+        self.assertTrue({'list_dir','read_file','search_files','recall_memory','read_note','skill','update_plan'} <= set(readonly))
+        self.assertTrue({'execute_python','write_file','edit_file','save_memory','save_note','forget_memory',
+                         ShellTool.name}.isdisjoint(readonly))
+        self.assertEqual(readonly['read_file'].executor.sandbox_mode, 'read-only')
+        self.assertIn('execute_python',service._load(second)['loop'].tools)
+        self.assertEqual(service._load(second)['loop'].tools['execute_python'].executor.sandbox_mode, 'workspace-write')
+        self.model.release.set()
+        self.assertEqual(service.status(first)['permissionMode'], 'readonly')
+        service.close()
+        with patch.object(AgentService, '_inspect_runtime', return_value={}):
+            reopened = AgentService({'allow_code_execution': True}, Path(self.temp.name) / 'readonly-test',
+                                    model=self.model, executor=Executor())
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.status(first)['permissionMode'], 'readonly')
+        self.assertNotIn('execute_python', reopened._load(first)['loop'].tools)
+        reopened.set_permission_mode(first, 'auto')
+        self.assertIn('execute_python', reopened._load(first)['loop'].tools)
+        with self.assertRaises(BackendError):
+            reopened.set_permission_mode(first, 'invalid')
+
+    def test_permission_change_rejected_while_task_is_running(self):
+        session = self.service.create_session(workspace=str(self.workspace))['sessionId']
+        self.service.submit(session, 'work')
+        self.assertTrue(self.model.entered.wait(1))
+        try:
+            with self.assertRaises(BackendError) as error:
+                self.service.set_permission_mode(session, 'readonly')
+            self.assertEqual(error.exception.kind, 'session_busy')
+        finally:
+            self.model.release.set()
+        self.wait_idle(session)
+        self.service.set_permission_mode(session, 'readonly')
+        self.assertEqual(self.service.status(session)['permissionMode'], 'readonly')
+
     def test_submit_runs_async_and_rejects_same_session_concurrency(self):
         session = self.service.create_session(workspace=str(self.workspace))
         session_id = session["sessionId"]

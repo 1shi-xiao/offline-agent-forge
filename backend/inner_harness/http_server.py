@@ -101,7 +101,7 @@ class _Handler(BaseHTTPRequestHandler):
                     return
                 self._method('POST')
                 payload = self._body() if self._length() else {}
-                if not isinstance(payload, dict) or set(payload) - {'workspace'}:
+                if not isinstance(payload, dict) or set(payload) - {'workspace', 'permission_mode'}:
                     raise BackendError('invalid_body', 'Expected a workspace path', 400)
                 if payload.get('workspace') is None:
                     raise BackendError('workspace_required', 'Select and apply a working folder before starting a task', 409)
@@ -115,6 +115,12 @@ class _Handler(BaseHTTPRequestHandler):
             if len(segments) == 4:
                 self._method('GET')
                 self._json(200, self.server.service.status(session_id))
+            elif len(segments) == 5 and segments[4] == 'permission':
+                self._method('POST')
+                payload = self._body(reject_duplicates=True)
+                if not isinstance(payload, dict) or set(payload) != {'mode'}:
+                    raise BackendError('invalid_body', 'Expected a task permission mode')
+                self._json(200, self.server.service.set_permission_mode(session_id, payload['mode']))
             elif len(segments) == 5 and segments[4] == 'knowledge':
                 if self.command == 'GET':
                     query = parse_qs(parsed.query, keep_blank_values=True, errors='strict')

@@ -133,6 +133,8 @@ class TaskCatalog:
                 raise ValueError('Invalid workspace')
             if 'workspace' in metadata:
                 metadata['workspace'].encode('utf-8')
+            if metadata.get('permissionMode', 'auto') not in ('auto', 'readonly'):
+                raise ValueError('Invalid permission mode')
             # Activation must not follow a planted events file or writer lock.
             for name in ('events.jsonl', '.writer.lock', 'task.json'):
                 self._file(directory, name)
