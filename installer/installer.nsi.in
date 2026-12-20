@@ -16,6 +16,7 @@ Var DeleteFailed
 Var HadValidOwner
 Var ClaimComplete
 Var RestoreRegistration
+Var InstallStage
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "@LICENSE@"
@@ -144,6 +145,7 @@ Section "Inner Harness" Install
   Call AcquireMutationLock
   Call CheckOwner
   StrCpy $ClaimComplete 0
+  StrCpy $InstallStage "data directory"
   ClearErrors
   ; Claim the previously empty/owned directory before extraction. A failed
   ; first File operation leaves a marker and uninstaller for safe retry.
@@ -160,30 +162,67 @@ Section "Inner Harness" Install
     IfErrors install_failed
   ${EndIf}
   StrCpy $ClaimComplete 1
+  StrCpy $InstallStage "uninstaller"
   WriteUninstaller "$INSTDIR\data\Uninstall.exe"
   IfErrors install_failed
+  StrCpy $InstallStage "payload files"
 @INSTALL_FILES@
   IfErrors install_failed
+  StrCpy $InstallStage "installation directory"
   SetOutPath "$INSTDIR"
+  IfErrors install_failed
+  StrCpy $InstallStage "Start menu directory"
   CreateDirectory "$SMPROGRAMS\Inner Harness"
+  IfErrors install_failed
+  StrCpy $InstallStage "desktop shortcut"
   CreateShortCut "$DESKTOP\Inner Harness.lnk" "$INSTDIR\runtime-python\pythonw.exe" '-I -B -X utf8 "$INSTDIR\app\desktop.py"' "$INSTDIR\runtime-python\pythonw.exe" 0 SW_SHOWNORMAL "" "Inner Harness workbench"
+  IfErrors install_failed
+  StrCpy $InstallStage "Start menu shortcut"
   CreateShortCut "$SMPROGRAMS\Inner Harness\Inner Harness.lnk" "$INSTDIR\runtime-python\pythonw.exe" '-I -B -X utf8 "$INSTDIR\app\desktop.py"' "$INSTDIR\runtime-python\pythonw.exe" 0 SW_SHOWNORMAL "" "Inner Harness workbench"
+  IfErrors install_failed
+  StrCpy $InstallStage "uninstall registration: DisplayName"
   WriteRegStr HKCU "${PRODUCT_KEY}" "DisplayName" "Inner Harness"
+  IfErrors install_failed
+  StrCpy $InstallStage "uninstall registration: DisplayVersion"
   WriteRegStr HKCU "${PRODUCT_KEY}" "DisplayVersion" "0.1.0"
+  IfErrors install_failed
+  StrCpy $InstallStage "uninstall registration: Publisher"
   WriteRegStr HKCU "${PRODUCT_KEY}" "Publisher" "Inner Harness local prototype"
+  IfErrors install_failed
+  StrCpy $InstallStage "uninstall registration: InstallLocation"
   WriteRegStr HKCU "${PRODUCT_KEY}" "InstallLocation" "$INSTDIR"
+  IfErrors install_failed
+  StrCpy $InstallStage "uninstall registration: DisplayIcon"
   WriteRegStr HKCU "${PRODUCT_KEY}" "DisplayIcon" "$INSTDIR\runtime-python\pythonw.exe,0"
+  IfErrors install_failed
+  StrCpy $InstallStage "uninstall registration: UninstallString"
   WriteRegStr HKCU "${PRODUCT_KEY}" "UninstallString" '$\"$INSTDIR\data\Uninstall.exe$\"'
+  IfErrors install_failed
+  StrCpy $InstallStage "uninstall registration: QuietUninstallString"
   WriteRegStr HKCU "${PRODUCT_KEY}" "QuietUninstallString" '$\"$INSTDIR\data\Uninstall.exe$\" /S'
+  IfErrors install_failed
+  StrCpy $InstallStage "uninstall registration: NoModify"
   WriteRegDWORD HKCU "${PRODUCT_KEY}" "NoModify" 1
+  IfErrors install_failed
+  StrCpy $InstallStage "uninstall registration: NoRepair"
   WriteRegDWORD HKCU "${PRODUCT_KEY}" "NoRepair" 1
   IfErrors install_failed
+  Delete "$INSTDIR\data\install-error.txt"
   Call ReleaseMutationLock
   SetErrorLevel 0
   Goto install_done
   install_failed_close_marker:
     FileClose $0
   install_failed:
+    DetailPrint "Installation stopped at: $InstallStage"
+    ${If} $ClaimComplete == 1
+      ClearErrors
+      FileOpen $0 "$INSTDIR\data\install-error.txt" w
+      ${IfNot} ${Errors}
+        FileWrite $0 "$InstallStage$\r$\n"
+        FileClose $0
+      ${EndIf}
+    ${EndIf}
     ${If} $HadValidOwner == 0
       ${AndIf} $ClaimComplete == 0
       ; Only preparation paths from this previously empty target are owned.
@@ -194,7 +233,7 @@ Section "Inner Harness" Install
       RMDir "$INSTDIR"
     ${EndIf}
     IfSilent +2
-      MessageBox MB_ICONSTOP|MB_OK "Inner Harness installation could not write all files or shortcuts. Check the directory permissions and retry."
+      MessageBox MB_ICONSTOP|MB_OK "Inner Harness installation could not complete: $InstallStage. Check the directory permissions and retry."
     Call ReleaseMutationLock
     SetErrorLevel 22
     Abort

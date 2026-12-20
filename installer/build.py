@@ -18,7 +18,7 @@ _spec.loader.exec_module(verify)
 _portable_spec = importlib.util.spec_from_file_location('installer_portable_builder', str(ROOT / 'portable/build.py'))
 portable_builder = importlib.util.module_from_spec(_portable_spec)
 _portable_spec.loader.exec_module(portable_builder)
-MAINTENANCE_FILES = ('data/installed-product.ini', 'data/Uninstall.exe')
+MAINTENANCE_FILES = ('data/installed-product.ini', 'data/Uninstall.exe', 'data/install-error.txt')
 ROOT_FILES = {'README.md', '.gitignore', 'chat.cmd', 'configure.cmd', 'start.cmd',
               'self-test.cmd', 'verify.cmd', 'run-backend.cmd', 'run-demo-word.cmd',
               'run-tests.cmd', 'independent-backend-manifest.json', verify.MANIFEST_NAME}
@@ -100,13 +100,13 @@ def make_plan(payload):
     return {'files': files, 'directories': sorted(directories, key=lambda n: (-n.count('/'), n))}
 
 
-def runtime_cache_tag(payload):
+def runtime_cache_tag(payload, materials_root=None):
     """Cache tag belongs to the pinned embedded runtime, never the build host."""
     if portable_builder.BASE_MANIFEST in payload:
         manifest = verify.load_manifest(payload[portable_builder.BASE_MANIFEST])
     else:
         _, manifest = portable_builder.validate_base(
-            ROOT / 'artifacts/independent-backend-win7-python37-20261014-v2.zip')
+            Path(materials_root or ROOT).resolve() / 'artifacts/independent-backend-win7-python37-20261014-v2.zip')
     identity = manifest.get('taskEnvironment', {})
     if identity.get('pythonVersion') != '3.7.9' or identity.get('abi') != 'cp37-cp37m-win_amd64':
         raise ValueError('unsupported pinned runtime cache identity')
@@ -174,9 +174,9 @@ def _absolute_nsis(path):
     return value
 
 
-def render_script(payload, staging, output):
+def render_script(payload, staging, output, materials_root=None):
     plan = make_plan(payload)
-    optional_cache = derived_cache_plan(payload, runtime_cache_tag(payload))
+    optional_cache = derived_cache_plan(payload, runtime_cache_tag(payload, materials_root))
     installs = []
     for name in sorted(payload):
         relative = nsis_literal(name)
@@ -185,7 +185,7 @@ def render_script(payload, staging, output):
                      '  File "/oname=' + relative.rsplit('\\', 1)[-1] + '" "' +
                      _absolute_nsis(Path(staging).joinpath(*name.split('/'))) + '"']
     deletes = []
-    for index, name in enumerate(sorted(set(payload) | set(optional_cache['files']))):
+    for index, name in enumerate(sorted(set(payload) | set(optional_cache['files']) | {'data/install-error.txt'})):
         destination = '$INSTDIR\\' + nsis_literal(name)
         next_label = 'owned_delete_next_' + str(index)
         deletes += ['  IfFileExists "' + destination + '" 0 ' + next_label,
@@ -227,7 +227,7 @@ def build_installer(portable_zip, output_exe, compiler_lock=None, materials_root
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
         script = Path(td) / 'installer.nsi'
-        script.write_text(render_script(payload, staging, output), encoding='utf-8-sig')
+        script.write_text(render_script(payload, staging, output, materials_root), encoding='utf-8-sig')
         result = subprocess.run([str(compiler), '/NOCONFIG', '/INPUTCHARSET', 'UTF8', '/WX', '/V2', str(script)],
                                 env=compiler_environment(compiler),
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -244,7 +244,7 @@ def build_installer(portable_zip, output_exe, compiler_lock=None, materials_root
               'portableZipSha256': hashlib.sha256(Path(portable_zip).read_bytes()).hexdigest(),
               'compiler': lock, 'installedPayloadFiles': len(payload),
               'ownedInventory': make_plan(payload),
-              'optionalDerivedCleanup': derived_cache_plan(payload, runtime_cache_tag(payload)),
+              'optionalDerivedCleanup': derived_cache_plan(payload, runtime_cache_tag(payload, materials_root)),
               'userDataPolicy': 'External LOCALAPPDATA/InnerHarness/data retained on uninstall',
               'verificationLimits': 'Payload hashes and compiler archive pin do not authenticate publisher; installed data maintenance files are excluded by portable verification.'}
     with sidecar.open('x', encoding='utf-8', newline='\n') as stream:

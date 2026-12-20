@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
+MATERIALS = Path(os.environ.get('FORGE_MATERIALS_ROOT', str(ROOT))).resolve()
 SPEC = importlib.util.spec_from_file_location('installer_build', str(ROOT / 'installer/build.py'))
 builder = importlib.util.module_from_spec(SPEC)
 if SPEC.loader and (ROOT / 'installer/build.py').exists():
@@ -20,7 +21,7 @@ if SPEC.loader and (ROOT / 'installer/build.py').exists():
 
 @lru_cache(maxsize=1)
 def pinned_base():
-    with zipfile.ZipFile(ROOT / 'artifacts/independent-backend-win7-python37-20261014-v2.zip') as archive:
+    with zipfile.ZipFile(MATERIALS / 'artifacts/independent-backend-win7-python37-20261014-v2.zip') as archive:
         return {n: archive.read(n) for n in archive.namelist()}
 
 
@@ -57,13 +58,13 @@ class BuildSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / 'input.zip'
             expected = fixture(path)
-            result = builder.load_payload(path)
+            result = builder.load_payload(path, materials_root=MATERIALS)
             self.assertEqual(set(result), expected)
 
     def test_capability_bytes_need_independent_source_identity_not_only_zip_hashes(self):
         pb = builder.portable_builder
-        office, meta = pb.load_office_pack(ROOT / 'packs/office-common')
-        native, native_meta = pb.load_sandbox_runner(ROOT / 'native/sandbox/inner-harness-sandbox.exe')
+        office, meta = pb.load_office_pack(ROOT / 'packs/office-common', MATERIALS / 'packs/office-common')
+        native, native_meta = pb.load_sandbox_runner(MATERIALS / 'native/sandbox/inner-harness-sandbox.exe', ROOT / 'native/sandbox')
         extra = dict(office)
         extra.update(native)
         metadata = {'officePack': {key: value for key, value in meta.items() if key != 'frozenBase'},
@@ -71,23 +72,23 @@ class BuildSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / 'capabilities.zip'
             expected = fixture(path, extra, metadata=metadata)
-            self.assertEqual(set(builder.load_payload(path)), expected)
+            self.assertEqual(set(builder.load_payload(path, materials_root=MATERIALS)), expected)
             # Rebuild a fully self-consistent ZIP with modified dependency bytes.
             changed = dict(extra)
             changed['runtime-python/Lib/site-packages/openpyxl/__init__.py'] = b'changed dependency'
             fixture(path, changed, metadata=metadata)
             with self.assertRaisesRegex(ValueError, 'capability content differs'):
-                builder.load_payload(path)
+                builder.load_payload(path, materials_root=MATERIALS)
             changed = dict(extra)
             changed['app/native/inner-harness-sandbox.exe'] = b'MZchanged native runner'
             fixture(path, changed, metadata=metadata)
             with self.assertRaisesRegex(ValueError, 'capability content differs'):
-                builder.load_payload(path)
+                builder.load_payload(path, materials_root=MATERIALS)
             wrong = dict(metadata)
             wrong['sandboxRunner'] = dict(native_meta, sha256='0' * 64)
             fixture(path, extra, metadata=wrong)
             with self.assertRaisesRegex(ValueError, 'sandbox runner differs'):
-                builder.load_payload(path)
+                builder.load_payload(path, materials_root=MATERIALS)
 
     def test_validly_hashed_private_or_browser_files_are_refused(self):
         for name in ['data/config.json', 'app/.env', 'backend/config.local.json',
@@ -97,7 +98,7 @@ class BuildSafetyTests(unittest.TestCase):
                 path = Path(td) / 'input.zip'
                 fixture(path, {name: b'not safe'})
                 with self.assertRaises(ValueError):
-                    builder.load_payload(path)
+                    builder.load_payload(path, materials_root=MATERIALS)
 
     def test_validly_hashed_unlisted_app_or_backend_file_is_refused(self):
         for name in ['app/extra.txt', 'backend/extra.txt', 'runtime-python/extra.dll']:
@@ -105,21 +106,21 @@ class BuildSafetyTests(unittest.TestCase):
                 path = Path(td) / 'input.zip'
                 fixture(path, {name: b'unlisted payload'})
                 with self.assertRaises(ValueError):
-                    builder.load_payload(path)
+                    builder.load_payload(path, materials_root=MATERIALS)
 
     def test_validly_hashed_frozen_runtime_mutation_is_refused(self):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / 'input.zip'
             fixture(path, {'runtime-python/pythonw.exe': b'altered runtime'})
             with self.assertRaises(ValueError):
-                builder.load_payload(path)
+                builder.load_payload(path, materials_root=MATERIALS)
 
     def test_tampered_verified_payload_is_refused(self):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / 'input.zip'
             fixture(path, tamper='app/desktop.py')
             with self.assertRaises(ValueError):
-                builder.load_payload(path)
+                builder.load_payload(path, materials_root=MATERIALS)
 
     def test_dollar_unicode_and_spaces_are_literal_nsis_paths(self):
         self.assertEqual(builder.nsis_literal('app/中文 $x.py'), 'app\\中文 $$x.py')
@@ -130,7 +131,7 @@ class BuildSafetyTests(unittest.TestCase):
     def test_uninstall_plan_only_owns_inventory_and_nonrecursive_parents(self):
         plan = builder.make_plan({'app/deep/x.py': b'x', 'README.md': b'r'})
         self.assertEqual(set(plan['files']), {'app/deep/x.py', 'README.md',
-                         'data/installed-product.ini', 'data/Uninstall.exe'})
+                         'data/installed-product.ini', 'data/Uninstall.exe', 'data/install-error.txt'})
         self.assertEqual(plan['directories'], ['app/deep', 'app', 'data'])
 
     def test_refuses_existing_output_and_missing_desktop_before_compilation(self):
@@ -140,7 +141,7 @@ class BuildSafetyTests(unittest.TestCase):
             output = Path(td) / 'existing.exe'
             output.write_bytes(b'preserve me')
             with self.assertRaises(ValueError):
-                builder.build_installer(path, output)
+                builder.build_installer(path, output, materials_root=MATERIALS)
             self.assertEqual(output.read_bytes(), b'preserve me')
 
     def test_compiles_verified_fixture_and_records_exact_owned_inventory(self):
@@ -148,7 +149,7 @@ class BuildSafetyTests(unittest.TestCase):
             path = Path(td) / 'input.zip'
             expected = fixture(path)
             output = Path(td) / 'setup 中文 $.exe'
-            report = builder.build_installer(path, output)
+            report = builder.build_installer(path, output, materials_root=MATERIALS)
             self.assertEqual(output.read_bytes()[:2], b'MZ')
             digest = hashlib.sha256(output.read_bytes()).hexdigest()
             self.assertEqual(report['sha256'], digest)
@@ -156,7 +157,7 @@ class BuildSafetyTests(unittest.TestCase):
                              digest + '  setup 中文 $.exe\n')
             disk_report = json.loads(Path(str(output) + '.build.json').read_text(encoding='utf-8'))
             self.assertEqual(set(disk_report['ownedInventory']['files']),
-                             expected | {'data/installed-product.ini', 'data/Uninstall.exe'})
+                             expected | {'data/installed-product.ini', 'data/Uninstall.exe', 'data/install-error.txt'})
             self.assertFalse(disk_report['signed'])
             self.assertFalse(disk_report['compiler']['publisherAuthenticated'])
             self.assertEqual(disk_report['optionalDerivedCleanup']['cacheTag'], 'cpython-37')
@@ -168,10 +169,10 @@ class BuildSafetyTests(unittest.TestCase):
     def test_emitted_deletions_are_exact_literal_inventory_and_never_recursive(self):
         with tempfile.TemporaryDirectory() as td:
             script = builder.render_script({'app/deep/中文 $x.py': b'x', 'README.md': b'r'},
-                                           Path(td), Path(td) / 'setup.exe')
+                                           Path(td), Path(td) / 'setup.exe', materials_root=MATERIALS)
             deletes = re.findall(r'^  Delete "\$INSTDIR\\([^"\n]+)"$', script, re.M)
             self.assertEqual(set(deletes), {'app\\deep\\中文 $$x.py', 'README.md',
-                                           'data\\installed-product.ini', 'data\\Uninstall.exe',
+                                           'data\\installed-product.ini', 'data\\Uninstall.exe', 'data\\install-error.txt',
                                            'app\\deep\\__pycache__\\中文 $$x.cpython-37.pyc',
                                            'app\\deep\\__pycache__\\中文 $$x.cpython-37.opt-1.pyc',
                                            'app\\deep\\__pycache__\\中文 $$x.cpython-37.opt-2.pyc'})
@@ -192,16 +193,26 @@ class BuildSafetyTests(unittest.TestCase):
 
     def test_owned_marker_precedes_first_payload_file_for_retryable_extraction(self):
         with tempfile.TemporaryDirectory() as td:
-            script = builder.render_script({'app/desktop.py': b'x'}, Path(td), Path(td) / 'setup.exe')
+            script = builder.render_script({'app/desktop.py': b'x'}, Path(td), Path(td) / 'setup.exe', materials_root=MATERIALS)
             section = script.split('Section "Inner Harness" Install', 1)[1].split('SectionEnd', 1)[0]
             marker_write = section.index('FileOpen $0 "$INSTDIR\\data\\installed-product.ini.prepare" w')
             first_payload_file = section.index('  File "/oname=desktop.py"')
             self.assertLess(marker_write, first_payload_file,
                             'A failed extraction must retain ownership for installation retry')
 
+    def test_installer_reports_precise_failed_stage_and_cleans_owned_diagnostic(self):
+        with tempfile.TemporaryDirectory() as td:
+            script = builder.render_script({'app/desktop.py': b'x'}, Path(td), Path(td) / 'setup.exe', materials_root=MATERIALS)
+            section = script.split('Section "Inner Harness" Install', 1)[1].split('SectionEnd', 1)[0]
+            self.assertRegex(section, r'StrCpy \$InstallStage "uninstall registration: DisplayName"\s+WriteRegStr[^\n]+\s+IfErrors install_failed')
+            self.assertIn('FileWrite $0 "$InstallStage', section)
+            self.assertIn('Delete "$INSTDIR\\data\\install-error.txt"', section)
+            uninstall = script.split('Section "Uninstall"', 1)[1]
+            self.assertIn('Delete "$INSTDIR\\data\\install-error.txt"', uninstall)
+
     def test_new_claim_is_staged_and_failed_preparation_cleans_only_empty_owned_paths(self):
         with tempfile.TemporaryDirectory() as td:
-            script = builder.render_script({'README.md': b'r'}, Path(td), Path(td) / 'setup.exe')
+            script = builder.render_script({'README.md': b'r'}, Path(td), Path(td) / 'setup.exe', materials_root=MATERIALS)
             section = script.split('Section "Inner Harness" Install', 1)[1].split('SectionEnd', 1)[0]
             self.assertIn('Rename "$INSTDIR\\data\\installed-product.ini.prepare" "$INSTDIR\\data\\installed-product.ini"',
                           section, 'A partial ownership write must never become the committed marker')
@@ -213,7 +224,7 @@ class BuildSafetyTests(unittest.TestCase):
 
     def test_registry_delete_is_checked_before_maintenance_commit_and_restored_on_failure(self):
         with tempfile.TemporaryDirectory() as td:
-            script = builder.render_script({'README.md': b'r'}, Path(td), Path(td) / 'setup.exe')
+            script = builder.render_script({'README.md': b'r'}, Path(td), Path(td) / 'setup.exe', materials_root=MATERIALS)
             section = script.split('Section "Uninstall"', 1)[1].split('SectionEnd', 1)[0]
             registry_delete = section.index('DeleteRegKey HKCU "${PRODUCT_KEY}"')
             self.assertLess(registry_delete, section.index('Delete "$INSTDIR\\data\\Uninstall.exe"'),
@@ -257,7 +268,7 @@ class BuildSafetyTests(unittest.TestCase):
 
     def test_delete_failures_branch_before_metadata_and_skip_missing_retry_paths(self):
         with tempfile.TemporaryDirectory() as td:
-            script = builder.render_script({'README.md': b'r'}, Path(td), Path(td) / 'setup.exe')
+            script = builder.render_script({'README.md': b'r'}, Path(td), Path(td) / 'setup.exe', materials_root=MATERIALS)
             section = script.split('Section "Uninstall"', 1)[1].split('SectionEnd', 1)[0]
             self.assertIn('StrCpy $DeleteFailed 1', section,
                           'An owned payload Delete error must be recorded')
@@ -279,7 +290,7 @@ class BuildSafetyTests(unittest.TestCase):
             expected_files = fixture(source)
             output = parent / 'InnerHarness-config-fixture.exe'
             with patch.dict(os.environ, {'NSISDIR': str(poison), 'NSISCONFDIR': str(poison)}):
-                report = builder.build_installer(source, output)
+                report = builder.build_installer(source, output, materials_root=MATERIALS)
             self.assertEqual(output.read_bytes()[:2], b'MZ')
             self.assertEqual(report['installedPayloadFiles'], len(expected_files))
 

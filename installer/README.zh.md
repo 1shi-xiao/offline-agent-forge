@@ -2,7 +2,7 @@
 
 构建只读取已经由 `portable/verify.py` 验证的便携 ZIP，不扫描工作目录。
 安装内容为该清单列出的全部文件和清单自身；另生成两个维护文件：
-`data/installed-product.ini`（产品归属标记）和 `data/Uninstall.exe`。
+`data/installed-product.ini`（产品归属标记）、`data/Uninstall.exe` 和安装失败时生成的 `data/install-error.txt`。
 这两个文件位于安装目录内的 `data`，由原有便携校验器排除。实际应用配置、
 会话和结果仍全部位于 `%LOCALAPPDATA%\InnerHarness\data`，卸载不会删除。
 另外独立读取固定的 `artifacts/independent-backend-win7-python37-20261014-v2.zip`
