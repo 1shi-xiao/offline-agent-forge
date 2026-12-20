@@ -10,7 +10,7 @@ import uuid
 from .errors import BackendError, ModelError
 from .context import (estimate_completion_tokens, input_budget, normalize_usage,
                       project_context, validate_context_limits, estimate_request_tokens,
-                      latest_checkpoint, summary_batches, summary_request)
+                      latest_checkpoint, summary_batches, summary_request, CALIBRATION_WINDOW)
 from .stopping import RepeatReminder
 
 
@@ -20,11 +20,12 @@ def error_result(kind, message):
 
 class AgentLoop:
     def __init__(self, journal, model, tools=(), retries=1, retry_delay=0.2, system_prompt="", stream=False,
-                 context_window=32768, max_output_tokens=4096):
+                 context_window=32768, max_output_tokens=4096, calibration_store=None):
         if not isinstance(retries, int) or isinstance(retries, bool) or not 0 <= retries <= 5:
             raise ValueError("Invalid model retry count")
         self.journal = journal
         self.model = model
+        self.calibration_store = calibration_store
         self.tools = {tool.name: tool for tool in tools}
         self.retries = retries
         self.retry_delay = retry_delay
@@ -124,6 +125,7 @@ class AgentLoop:
             route = hashlib.sha256(json.dumps([self.model._scheme, self.model._host, self.model._port,
                                                self.model._path, self.model.model]).encode('utf-8')).hexdigest()
         ratios = []
+        samples = []
         if route:
             for event in reversed(events):
                 data = event['data']
@@ -132,8 +134,14 @@ class AgentLoop:
                 ratio = data.get('ratio')
                 if type(ratio) in (int, float) and 0.1 <= ratio <= 10:
                     ratios.append(ratio)
-                    if len(ratios) == 100:
+                    if isinstance(data.get('requestId'), str) and isinstance(event.get('at'), str):
+                        samples.append(event)
+                    if len(ratios) == CALIBRATION_WINDOW:
                         break
+        if route and self.calibration_store is not None:
+            shared = self.calibration_store.merge(route, samples)
+            if shared is not None and (shared or not ratios):
+                ratios = shared
         ratios.sort()
         # Allow sustained overestimates to fall, with at most 4x raw capacity.
         calibration = max(0.25, ratios[math.ceil(len(ratios) * .9) - 1] * 1.1) if len(ratios) >= 5 else 1.0
@@ -267,8 +275,10 @@ class AgentLoop:
                 if usage is not None and route and status['rawEstimatedInputTokens'] >= 256 and usage['promptTokens'] > 0:
                     ratio = usage['promptTokens'] / status['rawEstimatedInputTokens']
                     if 0.1 <= ratio <= 10:
-                        self.journal.append('context.calibration', {'route': route, 'ratio': ratio,
+                        sample = self.journal.append('context.calibration', {'route': route, 'ratio': ratio,
                                             'requestId': request_id, 'turnId': turn_id})
+                        if self.calibration_store is not None:
+                            self.calibration_store.merge(route, [sample])
                 if usage is None:
                     source = 'estimate'
                     completion = estimate_completion_tokens(result)

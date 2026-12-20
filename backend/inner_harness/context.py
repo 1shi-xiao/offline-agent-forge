@@ -6,8 +6,62 @@ is a conservative estimate, not a provider tokenizer or a billing measurement.
 import copy
 import json
 import math
+import re
 
-from .errors import ModelError
+from .task_catalog import check_storage_path
+
+from .errors import BackendError, ModelError
+
+
+CALIBRATION_WINDOW = 100
+
+
+class CalibrationStore:
+    """Bounded per-route samples, shared by sessions using the same storage root.
+
+    Session journals remain authoritative for a task's own samples. SQLite
+    serializes concurrent updates, and is included in the bundled runtime.
+    Unavailable optional calibration storage leaves local estimates working.
+    """
+    def __init__(self, path):
+        self.path = path
+
+    def merge(self, route, events):
+        try:
+            import sqlite3
+        except ImportError:
+            return None
+        if not re.fullmatch(r'[a-f0-9]{64}', route):
+            return None
+        connection = None
+        try:
+            check_storage_path(self.path)
+            check_storage_path(self.path.with_name(self.path.name + '-journal'))
+            check_storage_path(self.path.with_name(self.path.name + '-wal'))
+            check_storage_path(self.path.with_name(self.path.name + '-shm'))
+            connection = sqlite3.connect(str(self.path), timeout=.2)
+            with connection:
+                connection.execute(
+                    'CREATE TABLE IF NOT EXISTS samples (route TEXT, request_id TEXT, '
+                    'recorded_at TEXT, ratio REAL, PRIMARY KEY (route, request_id))')
+                for event in events:
+                    data = event['data']
+                    connection.execute('INSERT OR IGNORE INTO samples VALUES (?, ?, ?, ?)',
+                                       (route, data['requestId'], event['at'], data['ratio']))
+                connection.execute('DELETE FROM samples WHERE route = ? AND request_id NOT IN '
+                                   '(SELECT request_id FROM samples WHERE route = ? '
+                                   'ORDER BY recorded_at DESC, request_id DESC LIMIT ?)',
+                                   (route, route, CALIBRATION_WINDOW))
+                rows = connection.execute('SELECT ratio FROM samples WHERE route = ? '
+                                          'ORDER BY recorded_at DESC, request_id DESC LIMIT ?',
+                                          (route, CALIBRATION_WINDOW)).fetchall()
+                # Ignore corrupt or manually modified sample values.
+                return [row[0] for row in rows if type(row[0]) in (int, float) and .1 <= row[0] <= 10]
+        except (OSError, sqlite3.Error, ValueError, BackendError):
+            return None
+        finally:
+            if connection is not None:
+                connection.close()
 
 
 def validate_context_limits(context_window, max_output_tokens):

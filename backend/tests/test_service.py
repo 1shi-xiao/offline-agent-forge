@@ -41,6 +41,39 @@ class ServiceTests(unittest.TestCase):
             time.sleep(.02)
         self.fail("Session did not stop")
 
+    def test_calibration_shared_by_model_across_sessions_and_service_restarts(self):
+        class Provider:
+            _scheme, _host, _port = 'http', 'example.test', 80
+            _path, model = '/v1/chat/completions', 'model-1'
+            def complete(self, messages, tools, cancel):
+                from inner_harness.context import estimate_request_tokens
+                count = estimate_request_tokens(messages, tools) // 2
+                return {'role': 'assistant', 'content': 'ok',
+                        '_usage': {'promptTokens': count, 'completionTokens': 1, 'totalTokens': count + 1}}
+        self.service.close()
+        root = Path(self.temp.name) / 'calibration'
+        provider = Provider()
+        self.service = AgentService({}, root, model=provider)
+        self.addCleanup(self.service.close)
+        first = self.service.create_session(workspace=str(self.workspace))['sessionId']
+        for _ in range(5):
+            self.service.submit(first, 'task')
+            self.assertEqual(self.wait_idle(first)['state'], 'completed')
+        self.service.close()
+        self.service = AgentService({}, root, model=provider)
+        self.addCleanup(self.service.close)
+        second = self.service.create_session(workspace=str(self.workspace))['sessionId']
+        self.service.submit(second, 'new task')
+        status = self.wait_idle(second)['context']
+        self.assertEqual(status['calibrationSamples'], 5)
+        self.assertAlmostEqual(status['calibrationFactor'], .55, places=2)
+        self.service.submit(first, 'more')
+        self.assertEqual(self.wait_idle(first)['context']['calibrationSamples'], 6)
+        provider.model = 'model-2'
+        third = self.service.create_session(workspace=str(self.workspace))['sessionId']
+        self.service.submit(third, 'different model')
+        self.assertEqual(self.wait_idle(third)['context']['calibrationSamples'], 0)
+
     def test_submit_runs_async_and_rejects_same_session_concurrency(self):
         session = self.service.create_session(workspace=str(self.workspace))
         session_id = session["sessionId"]

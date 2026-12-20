@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 from .errors import BackendError
+from .context import CalibrationStore
 from .journal import Journal
 from .loop import AgentLoop
 from .platforms.file_lock import acquire_writer_lock
@@ -26,6 +27,7 @@ class AgentService:
         self._lock = threading.RLock()
         self._sessions = {}
         self._catalog = TaskCatalog(self.root)
+        self._calibration_store = CalibrationStore(self.root / ".model-calibration.sqlite3")
         self._closed = False
         self._slots = threading.BoundedSemaphore(2)
         self.allow_code = self.config.get("allow_code_execution") is True
@@ -133,7 +135,8 @@ class AgentService:
             loop = AgentLoop(journal,self.model,tools,system_prompt=prompt,
                              context_window=self.config.get('context_window', 32768),
                              max_output_tokens=self.config.get('max_output_tokens', 4096),
-                             stream=self.config.get('stream', False))
+                             stream=self.config.get('stream', False),
+                             calibration_store=self._calibration_store)
             end = [e for e in journal.events() if e["type"] == "turn.end"]
             state = end[-1]["data"]["state"] if end else "idle"
             item = {"loop":loop,"journal":journal,"workspace":workspace,"state":state,

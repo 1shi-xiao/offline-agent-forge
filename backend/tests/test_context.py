@@ -115,6 +115,20 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(AgentLoop(self.journal, Model([])).run('/compact', cancel)['state'], 'cancelled')
         self.assertEqual(self.events('context.checkpoint'), [])
 
+    def test_shared_calibration_store_deduplicates_and_retains_latest_samples(self):
+        from inner_harness.context import CalibrationStore
+        from datetime import datetime, timedelta
+        store = CalibrationStore(Path(self.temp.name) / 'calibration.db')
+        route = 'a' * 64
+        start = datetime(2026, 1, 1)
+        events = [{'at': (start + timedelta(seconds=i)).isoformat(),
+                   'data': {'requestId': str(i), 'ratio': 2 if i < 20 else .5}}
+                  for i in range(120)]
+        self.assertEqual(store.merge(route, events), [.5] * 100)
+        self.assertEqual(store.merge(route, events[:30]), [.5] * 100)
+        self.assertEqual(store.merge('b' * 64, []), [])
+        self.assertEqual(store.merge(route, []), [.5] * 100)
+
     def test_provider_usage_calibrates_long_window_for_same_model(self):
         class Provider:
             _scheme = 'http'
