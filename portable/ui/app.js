@@ -420,6 +420,7 @@
     else if (event.type === 'context.checkpoint') { title = '语义摘要已保存'; detail = '压缩了 ' + data.removedTurns + ' 个历史回合，原始记录保留。'; }
     else if (event.type === 'context.summary_failed') { title = '语义摘要失败'; detail = '未覆盖已保存的历史摘要，可继续使用原始历史或本地摘录。'; }
     else if (event.type === 'agent.reminder') { title = '重复调用提醒'; detail = bounded(data.text,1800); }
+    else if (event.type === 'tool.injection_suspected') { title = '工具内容提醒'; detail = '工具返回内容包含疑似指令，已向模型标记为不可信数据。'; }
     else if (event.type === 'plan.updated') {
       title = '计划与验收';
       detail = bounded(data.progress || '',2000);

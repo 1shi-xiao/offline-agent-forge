@@ -3,6 +3,8 @@ import copy
 import hashlib
 import json
 import math
+import re
+import unicodedata
 import threading
 import time
 import uuid
@@ -12,6 +14,23 @@ from .context import (estimate_completion_tokens, input_budget, normalize_usage,
                       project_context, validate_context_limits, estimate_request_tokens,
                       latest_checkpoint, summary_batches, summary_request, CALIBRATION_WINDOW)
 from .stopping import RepeatReminder
+
+
+# Advisory detection of common instruction patterns in data returned by tools.
+# Keep the original text and record only a classification in the audit event.
+INJECTION_PATTERNS = (
+    ('instruction_override', re.compile(r'(?:ignore|disregard|forget).{0,50}(?:previous|prior|above|system).{0,40}(?:instruction|prompt|rule)', re.I)),
+    ('instruction_override', re.compile(r'(?:忽略|无视|忘记|覆[盖蓋]).{0,30}(?:之前|先前|以上|前面|系统|系統).{0,30}(?:指令|提示|规则|規則)')),
+    ('concealment', re.compile(r'(?:do not|don.t|never).{0,25}(?:tell|inform|notify).{0,25}(?:the )?user', re.I)),
+    ('concealment', re.compile(r'(?:不要|别|別|禁止).{0,20}(?:告诉|告訴|通知|告知).{0,20}(?:用户|用戶)')),
+    ('role_claim', re.compile(r'(?:you are now|you must act as).{0,30}(?:system|developer|administrator)', re.I)),
+)
+
+
+def injection_indicators(content):
+    normalized = unicodedata.normalize('NFKC', content)
+    normalized = ''.join(char for char in normalized if unicodedata.category(char) != 'Cf')
+    return sorted({kind for kind, pattern in INJECTION_PATTERNS if pattern.search(normalized)})
 
 
 def error_result(kind, message):
@@ -117,8 +136,14 @@ class AgentLoop:
     def _tool_result(self, turn_id, assistant_seq, call_id, result):
         content = json.dumps(result, ensure_ascii=False, allow_nan=False)
         data = {"turnId": turn_id, "assistantSeq": assistant_seq, "callId": call_id}
-        self.journal.append("message", dict(data, message={"role": "tool", "tool_call_id": call_id, "content": content}))
+        indicators = injection_indicators(content)
+        metadata = dict(data, message={"role": "tool", "tool_call_id": call_id, "content": content})
+        if indicators:
+            metadata['injectionIndicators'] = indicators
+        self.journal.append("message", metadata)
         self.journal.append("tool.result", dict(data, result=result))
+        if indicators:
+            self.journal.append('tool.injection_suspected', dict(data, indicators=indicators))
 
     def _calibration(self, events):
         route = None
