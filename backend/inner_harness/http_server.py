@@ -5,6 +5,7 @@ import json
 import mimetypes
 import os
 import re
+import socket
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlsplit
@@ -227,8 +228,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._body()
 
     def _body_bytes(self):
-        self._body_read_started = True
         length = self._length()
+        self._body_read_started = True
         chunks = []
         remaining = length
         deadline = time.monotonic() + 5
@@ -264,14 +265,32 @@ class _Handler(BaseHTTPRequestHandler):
         message = str(error.message).replace(self.server.token, '[redacted]')
         self._json(error.status, {'error': {'kind': error.kind, 'message': message}})
         self.wfile.flush()
-        # On Win7, closing with unread request data can reset an otherwise
-        # complete 401/403 response. Respond first, then discard only a framed,
-        # bounded POST body. Never parse it or invoke an application operation.
+        # Win7 may reset a socket if it is closed with unread request data.
+        # For valid framing, discard only the declared bounded body.
+        # For rejected framing, half-close the response first, then drain a
+        # small bounded amount of opaque data. Never parse rejected requests.
         if (getattr(self, 'command', None) == 'POST' and getattr(self, 'headers', None) is not None
                 and not getattr(self, '_body_read_started', False)):
             try:
                 self._body_bytes()
-            except (BackendError, OSError):
+            except BackendError:
+                if not getattr(self, '_body_read_started', False):
+                    try:
+                        self.connection.shutdown(socket.SHUT_WR)
+                        deadline = time.monotonic() + .25
+                        remaining = 65536
+                        while remaining:
+                            timeout = deadline - time.monotonic()
+                            if timeout <= 0:
+                                break
+                            self.connection.settimeout(timeout)
+                            chunk = self.rfile.read1(min(remaining, 4096))
+                            if not chunk:
+                                break
+                            remaining -= len(chunk)
+                    except OSError:
+                        pass
+            except OSError:
                 pass
 
     def _json(self, status, payload):

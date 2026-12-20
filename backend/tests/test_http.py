@@ -209,6 +209,22 @@ class HttpTests(unittest.TestCase):
         for payload in ({}, {'text': 1}, {'text': ''}, {'text': '  '}):
             self.assertEqual(self.request('POST', '/v1/sessions/s1/messages', payload)[0], 400)
 
+    def test_rejected_transfer_encoding_response_survives_late_body(self):
+        # Simulate a client whose body arrives after the server has rejected
+        # the headers. The response must be complete and no task submitted.
+        with socket.create_connection(('127.0.0.1', self.server.server_port), timeout=3) as connection:
+            headers = ('POST /v1/sessions/s1/messages HTTP/1.0\r\nHost: 127.0.0.1:%d\r\n'
+                       'Authorization: Bearer fixture-token\r\nTransfer-Encoding: chunked\r\n\r\n') % self.server.server_port
+            connection.sendall(headers.encode('ascii'))
+            response = http.client.HTTPResponse(connection)
+            response.begin()
+            self.assertEqual(response.status, 400)
+            self.assertEqual(json.loads(response.read())['error']['kind'], 'invalid_body')
+            connection.sendall(b'2\r\n{}\r\n0\r\n\r\n')
+            connection.shutdown(socket.SHUT_WR)
+            self.assertEqual(connection.recv(1), b'')
+            self.assertEqual(self.service.submissions, [])
+
     def test_errors_have_single_shape_and_do_not_expose_internal_exception(self):
         for path, expected in (('/v1/sessions/missing', 404), ('/v1/sessions/oops', 500)):
             status, payload = self.json_request('GET', path)
