@@ -73,13 +73,14 @@ def _inside(path, parent):
         return False
 
 
-def load_office_pack(directory):
+def load_office_pack(directory, materials_directory=None):
     """Admit only explicit, hashed wheel-derived files and public pack docs."""
     directory = Path(directory).resolve()
-    def read(relative):
+    materials = Path(materials_directory or directory).resolve()
+    def read(relative, root=directory):
         verify.validate_path(relative)
-        target = directory.joinpath(*relative.split('/'))
-        if target.is_symlink() or not target.is_file() or not _inside(target.resolve(), directory):
+        target = root.joinpath(*relative.split('/'))
+        if target.is_symlink() or not target.is_file() or not _inside(target.resolve(), root):
             raise ValueError('unsafe or missing office pack file: ' + relative)
         return target.read_bytes()
     raw = read('manifest.json')
@@ -89,10 +90,10 @@ def load_office_pack(directory):
         raise ValueError('unsupported office pack identity')
     overlay = manifest['overlay']
     verify.validate_path(overlay['directory'])
-    archive_data = read(overlay['archive'])
+    archive_data = read(overlay['archive'], materials)
     if len(archive_data) != overlay['bytes'] or hashlib.sha256(archive_data).hexdigest() != overlay['sha256']:
         raise ValueError('office pack archive differs from manifest')
-    archive = verify.read_zip_files(directory / overlay['archive'])
+    archive = verify.read_zip_files(materials / overlay['archive'])
     records = overlay['files']
     if not isinstance(records, list) or not 1 <= len(records) <= 10000:
         raise ValueError('office pack inventory must be a bounded nonempty list')
@@ -105,10 +106,14 @@ def load_office_pack(directory):
                 or name.casefold().endswith(('.pyc', '.pyo'))):
             raise ValueError('office pack file forbidden or duplicated: ' + name)
         seen.add(folded)
-        content = read(overlay['directory'] + '/' + name)
-        if (len(content) != row['bytes'] or hashlib.sha256(content).hexdigest() != row['sha256']
-                or archive.get(name) != content):
+        content = archive.get(name)
+        if (content is None or len(content) != row['bytes'] or hashlib.sha256(content).hexdigest() != row['sha256']):
             raise ValueError('office overlay content differs: ' + name)
+        # The pinned ZIP is sufficient. If an extracted overlay is provided,
+        # verify that it is identical rather than silently using changed bytes.
+        if (materials / overlay['directory']).exists():
+            if read(overlay['directory'] + '/' + name, materials) != content:
+                raise ValueError('office overlay content differs: ' + name)
         payload['runtime-python/Lib/site-packages/' + name] = content
     if set(archive) != {row['path'] for row in records}:
         raise ValueError('office archive has unlisted files')
@@ -128,7 +133,7 @@ def load_office_pack(directory):
                      'frozenBase': manifest.get('frozenBase', [])}
 
 
-def load_sandbox_runner(runner_path):
+def load_sandbox_runner(runner_path, source_directory=None):
     original = Path(runner_path)
     if original.is_symlink():
         raise ValueError('native sandbox runner must not be a symbolic link')
@@ -136,8 +141,9 @@ def load_sandbox_runner(runner_path):
     if not runner.is_file():
         raise ValueError('native sandbox runner missing')
     content = runner.read_bytes()
-    license_file = runner.with_name('LICENSE.deepseek')
-    readme = runner.with_name('README.md')
+    source = Path(source_directory).resolve() if source_directory else runner.parent
+    license_file = source / 'LICENSE.deepseek'
+    readme = source / 'README.md'
     if (not content.startswith(b'MZ') or not license_file.is_file() or license_file.is_symlink()
             or not readme.is_file() or readme.is_symlink()):
         raise ValueError('native sandbox executable or license invalid')
@@ -151,7 +157,7 @@ def load_sandbox_runner(runner_path):
 
 def build_package(base_zip, output_zip, app_source=None,
                   expected_base_sha256=PINNED_BASE_SHA256, expected_base_file_count=395,
-                  office_pack=None, sandbox_runner=None):
+                  office_pack=None, sandbox_runner=None, office_materials=None, sandbox_source=None):
     source = Path(app_source or Path(__file__).resolve().parent).resolve()
     output = Path(output_zip).resolve()
     sidecar = Path(str(output) + '.sha256')
@@ -180,7 +186,7 @@ def build_package(base_zip, output_zip, app_source=None,
     payload.update(overlay)
     extra_metadata = {}
     if office_pack is not None:
-        extra, office_metadata = load_office_pack(office_pack)
+        extra, office_metadata = load_office_pack(office_pack, office_materials)
         for frozen in office_metadata['frozenBase']:
             for row in frozen.get('files', []):
                 verify.validate_path(row['path'])
@@ -192,7 +198,7 @@ def build_package(base_zip, output_zip, app_source=None,
         payload.update(extra)
         extra_metadata['officePack'] = {k: v for k, v in office_metadata.items() if k != 'frozenBase'}
     if sandbox_runner is not None:
-        extra, native_metadata = load_sandbox_runner(sandbox_runner)
+        extra, native_metadata = load_sandbox_runner(sandbox_runner, sandbox_source)
         if set(payload) & set(extra):
             raise ValueError('sandbox payload cannot replace frozen files')
         payload.update(extra)

@@ -35,11 +35,11 @@ def read_plain(root,name):
     return path.read_bytes()
 
 
-def build(inputs,output):
+def build(inputs,output,lock_file=None):
     inputs=Path(inputs);output=Path(output)
     sidecar=Path(str(output)+'.sha256')
     if output.exists() or sidecar.exists():raise FileExistsError('Versioned output already exists')
-    lock=json.loads(read_plain(inputs,'inputs.lock.json').decode('utf-8'))
+    lock=json.loads(Path(lock_file).read_text(encoding='utf-8') if lock_file else read_plain(inputs,'inputs.lock.json').decode('utf-8'))
     if lock.get('schemaVersion')!=1 or lock.get('target')!='linux-x86_64' or not lock.get('pythonVersion','').startswith('3.11.'):
         raise ValueError('Unsupported frozen input identity')
     def frozen(row):

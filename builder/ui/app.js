@@ -48,6 +48,7 @@
     var deps=chosen?chosen.dependencies:[];el('dependency-count').textContent='场景依赖 · '+deps.length+' 项';el('dependency-summary').textContent='查看完整依赖版本（'+deps.length+'）';
     el('dependencies').textContent='';deps.forEach(function(value){var row=node('li');row.appendChild(node('span','',value.name));row.appendChild(node('code','',value.version));el('dependencies').appendChild(row);});
     el('input-note').textContent=chosen?(chosen.ready?chosen.validation:'缺少：'+chosen.missing.join('、')):'';
+    el('materials-root').textContent=chosen?chosen.materialsRoot||'':'';
     el('build').disabled=!chosen||!chosen.ready||!!activeId||submitting;
     el('build').textContent=submitting?'正在创建构建…':activeId?'已有构建进行中…':'开始构建';
     el('exit').disabled=!!activeId||submitting||stopped;

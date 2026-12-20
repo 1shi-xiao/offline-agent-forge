@@ -29,32 +29,35 @@ def load_builder(relative):
 
 
 def run_recipe(job,directory,phase):
-    chosen=readiness(job['target'],job['scene'],job['format'])
+    materials = Path(job.get('materialsRoot', ROOT))
+    chosen=readiness(job['target'],job['scene'],job['format'],materials)
     if not chosen['ready']:raise ValueError('本机缺少构建素材：'+', '.join(chosen['missing']))
     phase('assembling','校验冻结输入并组装离线包')
     name='InnerHarness-'+job['target']+'-'+job['scene']+'-'+job['id']
     if job['target']=='win7-x64':
         module=load_builder('portable/build.py');path=directory/(name+'.zip')
-        module.build_package(ROOT/'artifacts/independent-backend-win7-python37-20261014-v2.zip',path,
+        module.build_package(materials/'artifacts/independent-backend-win7-python37-20261014-v2.zip',path,
                              office_pack=ROOT/'packs/office-common' if job['scene']=='office-common' else None,
-                             sandbox_runner=ROOT/'native/sandbox/inner-harness-sandbox.exe')
+                             sandbox_runner=materials/'native/sandbox/inner-harness-sandbox.exe',
+                             office_materials=materials/'packs/office-common', sandbox_source=ROOT/'native/sandbox')
         phase('verifying','核对便携包完整清单');module.verify.verify_package(path)
         paths=[path,Path(str(path)+'.sha256')]
         if job['format']=='installer':
             phase('installer','生成 Windows 安装器')
             installer=load_builder('installer/build.py');exe=directory/(name+'-Setup.exe')
-            installer.build_installer(path,exe)
-            paths=[exe,Path(str(exe)+'.sha256')]+paths
+            installer.build_installer(path,exe,materials_root=materials)
+            paths=[exe,Path(str(exe)+'.sha256'),Path(str(exe)+'.build.json')]+paths
     else:
         module=load_builder('linux/build.py');path=directory/(name+'.tar.gz')
-        module.build(ROOT/'research/.local/linux-x86_64-inputs',path)
+        module.build(materials/'research/.local/linux-x86_64-inputs',path,lock_file=ROOT/'builder/recipes/kylin-inputs.lock.json')
         phase('verifying','核对 Linux 离线包完整清单');module.verify.verify_archive(path)
         paths=[path,Path(str(path)+'.sha256')]
     return paths
 
 
 class Jobs:
-    def __init__(self,root,runner=None):
+    def __init__(self,root,runner=None,materials_root=None):
+        self.materials_root = Path(materials_root).resolve() if materials_root is not None else None
         self.root=Path(root).absolute()
         for path in (self.root,)+tuple(self.root.parents):
             if is_link(path):raise ValueError('构建输出路径不能使用符号链接或目录连接。')
@@ -82,7 +85,7 @@ class Jobs:
 
     def submit(self,target,scene,format):
         chosen=selection(target,scene,format)
-        ready=readiness(target,scene,format)
+        ready=readiness(target,scene,format,materials_root=self.materials_root) if self.materials_root else readiness(target,scene,format)
         if not ready['ready']:raise ValueError('构建素材未准备完整，请查看依赖方案。')
         with self._lock:
             if self._closed:raise RuntimeError('构建台正在关闭。')
@@ -95,7 +98,8 @@ class Jobs:
                 break
             else:raise RuntimeError('今日构建编号已用完。')
             job=dict(chosen,id=identity,state='queued',phase='queued',phaseLabel='等待构建',createdAt=datetime.now().astimezone().isoformat(),
-                     targetQualified=False,artifacts=[],events=[],error=None,dependencies=ready['dependencies'])
+                     targetQualified=False,artifacts=[],events=[],error=None,dependencies=ready['dependencies'],
+                     materialsRoot=ready.get('materialsRoot',str(ROOT)))
             self._current=job;self._active=identity
             self._thread=threading.Thread(target=self._run,args=(identity,),name='offline-package-build',daemon=False)
             try:self._thread.start()

@@ -35,7 +35,8 @@ def nsis_literal(path):
     return path.replace('$', '$$').replace('/', '\\')
 
 
-def load_payload(path):
+def load_payload(path, materials_root=None):
+    materials = Path(materials_root or ROOT).resolve()
     verify.verify_package(path)
     archive = verify.read_zip_files(path)
     root = next(iter(archive)).split('/')[0]
@@ -61,17 +62,17 @@ def load_payload(path):
     # Independently pinned frozen bytes + explicit application overlay allowlist.
     # A self-consistent manifest alone must never admit arbitrary added files.
     base, _ = portable_builder.validate_base(
-        ROOT / 'artifacts/independent-backend-win7-python37-20261014-v2.zip')
+        materials / 'artifacts/independent-backend-win7-python37-20261014-v2.zip')
     overlay = set(portable_builder.OVERLAY_FILES.values()) | {'app/desktop.py'} | {'backend/' + n for n in portable_builder.BACKEND_FILES}
     extras = {}
     if manifest.get('officePack') is not None:
-        office, metadata = portable_builder.load_office_pack(ROOT / 'packs/office-common')
+        office, metadata = portable_builder.load_office_pack(ROOT / 'packs/office-common', materials / 'packs/office-common')
         expected = {k: v for k, v in metadata.items() if k != 'frozenBase'}
         if manifest['officePack'] != expected:
             raise ValueError('office pack identity differs from independently verified source')
         extras.update(office)
     if manifest.get('sandboxRunner') is not None:
-        native, metadata = portable_builder.load_sandbox_runner(ROOT / 'native/sandbox/inner-harness-sandbox.exe')
+        native, metadata = portable_builder.load_sandbox_runner(materials / 'native/sandbox/inner-harness-sandbox.exe', ROOT / 'native/sandbox')
         if manifest['sandboxRunner'] != metadata:
             raise ValueError('sandbox runner differs from independently verified source')
         extras.update(native)
@@ -132,16 +133,17 @@ def derived_cache_plan(payload, cache_tag):
             'directories': sorted(directories, key=lambda n: (-n.count('/'), n))}
 
 
-def verified_compiler(lock_path=None):
+def verified_compiler(lock_path=None, materials_root=None):
+    materials = Path(materials_root or ROOT).resolve()
     lock_file = Path(lock_path or ROOT / 'builder/recipes/nsis.lock.json').resolve()
     lock = json.loads(lock_file.read_text(encoding='utf-8'))
     if lock.get('version') != '3.11' or lock.get('publisherAuthenticated') is not False:
         raise ValueError('unsupported compiler provenance lock')
-    archive_path = ROOT / lock['archivePath']
+    archive_path = materials / lock['archivePath']
     if hashlib.sha256(archive_path.read_bytes()).hexdigest() != lock['sha256']:
         raise ValueError('compiler archive differs from pinned SHA256')
     archive = verify.read_zip_files(archive_path)
-    compiler_root = ROOT / lock['extractedRoot']
+    compiler_root = materials / lock['extractedRoot']
     # Validate every compiler/plugin/include/stub byte used by makensis, not only its EXE.
     for name, content in archive.items():
         candidate = archive_path.parent / name
@@ -202,7 +204,7 @@ def render_script(payload, staging, output):
                   lambda match: substitutions[match.group(1)], template)
 
 
-def build_installer(portable_zip, output_exe, compiler_lock=None):
+def build_installer(portable_zip, output_exe, compiler_lock=None, materials_root=None):
     output = Path(output_exe).resolve()
     sidecar = Path(str(output) + '.sha256')
     report_file = Path(str(output) + '.build.json')
@@ -210,8 +212,8 @@ def build_installer(portable_zip, output_exe, compiler_lock=None):
         raise ValueError('installer output must end in .exe')
     if any(p.exists() for p in (output, sidecar, report_file)):
         raise ValueError('installer output, SHA256 sidecar or build report already exists')
-    payload = load_payload(portable_zip)
-    compiler, lock = verified_compiler(compiler_lock)
+    payload = load_payload(portable_zip, materials_root)
+    compiler, lock = verified_compiler(compiler_lock, materials_root)
     output.parent.mkdir(parents=True, exist_ok=True)
     # Reserve our output with exclusive creation. Parallel builders cannot
     # overwrite a previously finished EXE or a concurrent build reservation.
@@ -257,9 +259,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--portable', required=True)
     parser.add_argument('--output', required=True)
+    parser.add_argument('--materials-root')
     args = parser.parse_args(argv)
     try:
-        result = build_installer(args.portable, args.output)
+        result = build_installer(args.portable, args.output, materials_root=args.materials_root)
     except (ValueError, OSError, RuntimeError) as error:
         print('INSTALLER BUILD FAILED: ' + str(error), file=sys.stderr)
         return 1

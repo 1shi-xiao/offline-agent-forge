@@ -75,9 +75,11 @@
       "backend/inner_harness/platforms/windows.py",
       "backend/inner_harness/sandbox/__init__.py",
       "backend/inner_harness/service.py",
+      "backend/inner_harness/skills.py",
       "backend/inner_harness/stopping.py",
       "backend/inner_harness/task_catalog.py",
       "backend/inner_harness/tools.py",
+      "backend/inner_harness/workspace_files.py",
       "backend/run.py"
     ],
     "tests": [

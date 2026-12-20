@@ -22,6 +22,7 @@ class ExportTests(unittest.TestCase):
             with zipfile.ZipFile(str(output)) as archive:
                 names=archive.namelist()
                 for name in ('LICENSE','builder/server.py','builder/recipes/catalog.json','backend/inner_harness/loop.py',
+                             'backend/inner_harness/workspace_files.py','backend/inner_harness/skills.py',
                              'lab/vm-path-guard.ps1','backend/tests/test_context.py','builder/tests/test_export.py'):
                     self.assertIn('InnerHarness-source/'+name,names)
                 for name in names:

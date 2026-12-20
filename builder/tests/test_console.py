@@ -43,6 +43,23 @@ class ConsoleTests(unittest.TestCase):
             time.sleep(.01)
         self.fail('Build did not finish')
 
+    def test_external_material_root_and_source_manifest_are_independent(self):
+        from builder.catalog import readiness
+        with tempfile.TemporaryDirectory(dir=str(ROOT/'.superpowers')) as directory:
+            materials = Path(directory)
+            for relative in ('artifacts/independent-backend-win7-python37-20261014-v2.zip',
+                             'native/sandbox/inner-harness-sandbox.exe',
+                             'packs/office-common/office-common-cp37-win_amd64.zip'):
+                path = materials / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'fixture')
+            result = readiness('win7-x64', 'office-common', 'portable', materials_root=materials)
+            self.assertTrue(result['ready'], result)
+            self.assertTrue(result['dependencies'])
+            self.assertEqual(result['materialsRoot'], str(materials.resolve()))
+            (materials / 'native/sandbox/inner-harness-sandbox.exe').unlink()
+            self.assertFalse(readiness('win7-x64','office-common','portable', materials_root=materials)['ready'])
+
     def test_catalog_and_matrix_distinguish_unavailable_targets(self):
         data=catalog()
         self.assertIn('win7-x64',[r['id'] for r in data['targets']])

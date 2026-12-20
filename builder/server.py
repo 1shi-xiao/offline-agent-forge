@@ -50,7 +50,7 @@ class Handler(BaseHTTPRequestHandler):
             filename,kind=STATIC[path];data=(UI/filename).read_bytes()
             self._headers(200,kind,len(data));self.end_headers();self.wfile.write(data);return
         if path=='/api/status':self._json(200,{'service':'inner-harness-build-console','instance':self.server.instance});return
-        if path=='/api/catalog':self._json(200,catalog());return
+        if path=='/api/catalog':self._json(200,catalog(self.server.jobs.materials_root));return
         if path=='/api/build/current':self._json(200,self.server.jobs.current());return
         match=re.fullmatch(r'/api/jobs/(BUILD-[0-9]{8}-[0-9]{4})(?:/artifacts/([0-9]+))?',path)
         if match:
@@ -108,9 +108,13 @@ def existing(root):
 
 
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('--port',type=int,default=0);parser.add_argument('--no-browser',action='store_true');args=parser.parse_args()
-    root=ROOT/'artifacts/build-console'
-    try:jobs=Jobs(root)
+    parser=argparse.ArgumentParser();parser.add_argument('--port',type=int,default=0);parser.add_argument('--no-browser',action='store_true')
+    parser.add_argument('--materials-root', type=Path, default=Path(os.environ.get('FORGE_MATERIALS_ROOT', str(ROOT))),
+                        help='Local directory containing frozen build inputs')
+    parser.add_argument('--output-root', type=Path, default=ROOT/'artifacts/build-console')
+    args=parser.parse_args()
+    root=args.output_root.resolve()
+    try:jobs=Jobs(root,materials_root=args.materials_root)
     except RuntimeError:
         address=existing(root)
         if address and not args.no_browser:webbrowser.open(address,new=2);return

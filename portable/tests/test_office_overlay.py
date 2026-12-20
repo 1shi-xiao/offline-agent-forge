@@ -49,6 +49,16 @@ class OfficeOverlayTests(unittest.TestCase):
         self.assertNotIn('packs/office-common/private-key.txt', payload)
         self.assertEqual(metadata['id'], 'office-common')
 
+    def test_external_verified_archive_is_sufficient_without_extracted_overlay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            materials = Path(directory)
+            archive = self.pack / 'office.zip'
+            (materials / archive.name).write_bytes(archive.read_bytes())
+            payload, metadata = build.load_office_pack(self.pack, materials)
+            self.assertEqual(payload['runtime-python/Lib/site-packages/fixture/__init__.py'],
+                             self.files['fixture/__init__.py'])
+            self.assertEqual(metadata['overlaySha256'], self.manifest['overlay']['sha256'])
+
     def test_modified_overlay_is_refused_even_with_an_unchanged_archive(self):
         (self.pack / 'overlay/fixture/__init__.py').write_bytes(b'changed')
         with self.assertRaises(ValueError):

@@ -9,14 +9,14 @@ TARGETS=REGISTRY['targets']
 SCENES=REGISTRY['scenes']
 
 
-def _read(relative):
-    path=ROOT/relative
+def _read(relative, root=ROOT):
+    path=Path(root)/relative
     if path.is_symlink() or not path.is_file():return None
     return json.loads(path.read_text(encoding='utf-8'))
 
 
-def _present(relative):
-    path=ROOT/relative
+def _present(relative, root=ROOT):
+    path=Path(root)/relative
     return path.is_file() and not path.is_symlink()
 
 
@@ -40,16 +40,21 @@ def _dependencies(target,scene):
     return [{'name':r['distribution'],'version':r['version']} for r in lock.get('wheels',[])]
 
 
-def readiness(target,scene,format):
+def readiness(target,scene,format,materials_root=None):
+    materials = Path(materials_root or ROOT).resolve()
     chosen=selection(target,scene,format);required=[]
+    source_required=[]
     if target=='win7-x64':
         required=['artifacts/independent-backend-win7-python37-20261014-v2.zip',
-                  'native/sandbox/inner-harness-sandbox.exe','native/sandbox/LICENSE.deepseek']
-        if scene=='office-common':required+=['packs/office-common/manifest.json','packs/office-common/office-common-cp37-win_amd64.zip']
-        if format=='installer':required+=['builder/recipes/nsis.lock.json']
+                  'native/sandbox/inner-harness-sandbox.exe']
+        source_required += ['native/sandbox/LICENSE.deepseek', 'native/sandbox/README.md']
+        if scene=='office-common':
+            source_required += ['packs/office-common/manifest.json']
+            required += ['packs/office-common/office-common-cp37-win_amd64.zip']
+        if format=='installer':source_required+=['builder/recipes/nsis.lock.json']
     else:
-        lock=_read('research/.local/linux-x86_64-inputs/inputs.lock.json')
-        required=['research/.local/linux-x86_64-inputs/inputs.lock.json']
+        lock=_read('builder/recipes/kylin-inputs.lock.json')
+        source_required += ['builder/recipes/kylin-inputs.lock.json']
         if lock:
             for row in [lock['runtime'],lock['sandbox'],lock['sandboxLicense']]+lock['wheels']:
                 name=row['file']
@@ -58,12 +63,14 @@ def readiness(target,scene,format):
     if format=='installer':
         lock=_read('builder/recipes/nsis.lock.json')
         if lock:required += [lock['archivePath'],lock['extractedRoot']+'/makensis.exe']
-    missing=[p for p in required if not _present(p)]
+    missing=[p for p in required if not _present(p, materials)]
+    missing += [p for p in source_required if not _present(p)]
     return dict(chosen,ready=not missing,missing=missing,dependencies=_dependencies(target,scene),
+                materialsRoot=str(materials),
                 validation='构建时逐项核对冻结输入和文件哈希；此处仅检查素材是否存在。')
 
 
-def catalog():
+def catalog(materials_root=None):
     recipes=[]
     for target in TARGETS:
         if not target['enabled']:continue
@@ -71,7 +78,7 @@ def catalog():
             if target['id'] not in scene['targets']:continue
             for format in (('portable','installer') if target['id']=='win7-x64' else ('archive',)):
                 if format=='installer' and os.name!='nt':continue
-                recipes.append(readiness(target['id'],scene['id'],format))
+                recipes.append(readiness(target['id'],scene['id'],format,materials_root))
     return {'targets':TARGETS,'scenes':SCENES,'recipes':recipes,
             'formats':{'portable':'便携包 · ZIP','installer':'安装包 · EXE（附便携包）','archive':'离线包 · TAR.GZ'},
             'qualification':'构建成功表示文件和清单校验通过，不表示新包已通过目标机验收。'}
