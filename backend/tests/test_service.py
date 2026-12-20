@@ -82,7 +82,7 @@ class ServiceTests(unittest.TestCase):
                                    model=self.model, executor=Executor())
         self.addCleanup(enabled.close)
         session = enabled.create_session(workspace=str(self.workspace))['sessionId']
-        names = {'list_dir', 'read_file', 'search_files', 'write_file', 'edit_file'}
+        names = {'list_dir', 'read_file', 'search_files', 'read_document', 'write_file', 'edit_file'}
         tools = enabled._load(session)['loop'].tools
         self.assertTrue(names <= set(tools))
         other = Path(self.temp.name) / 'other'
@@ -174,7 +174,7 @@ class ServiceTests(unittest.TestCase):
         second = service.create_session(workspace=str(self.workspace))['sessionId']
         self.assertEqual(service.set_permission_mode(first, 'readonly')['permissionMode'], 'readonly')
         readonly = service._load(first)['loop'].tools
-        self.assertTrue({'list_dir','read_file','search_files','recall_memory','read_note','skill','update_plan'} <= set(readonly))
+        self.assertTrue({'list_dir','read_file','search_files','read_document','recall_memory','read_note','skill','update_plan'} <= set(readonly))
         self.assertTrue({'execute_python','write_file','edit_file','save_memory','save_note','forget_memory',
                          ShellTool.name}.isdisjoint(readonly))
         self.assertEqual(readonly['read_file'].executor.sandbox_mode, 'read-only')

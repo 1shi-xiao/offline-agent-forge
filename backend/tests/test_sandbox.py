@@ -92,6 +92,26 @@ print(json.dumps({'denied':denied,'read':outside.read_text(),'temp':tempfile.get
     def run_code(self, code, **options):
         return self.executor(**options).execute(code, self.workspace, threading.Event(), timeout=10)
 
+    def test_readonly_document_reader_runs_in_native_scope(self):
+        import importlib.util
+        if not importlib.util.find_spec('docx'):
+            self.skipTest('Bundled document library is not installed')
+        from docx import Document
+        from inner_harness.tools import WorkspaceFileTool
+        document = Document()
+        document.add_paragraph('document fixture')
+        path = self.workspace / 'sample.docx'
+        document.save(str(path))
+        original = path.read_bytes()
+        tool = WorkspaceFileTool('read_document', self.executor(sandbox_mode='read-only'),
+                                 self.workspace, 20, 32768)
+        result = tool.execute({'path': path.name}, threading.Event())
+        self.assertIsNone(result.get('errorKind'), result)
+        self.assertNotIn('error', result, result)
+        self.assertEqual(result['fileResult']['units'][0]['text'], 'document fixture')
+        self.assertTrue(result['sandbox']['enforced'])
+        self.assertEqual(path.read_bytes(), original)
+
     def test_workspace_file_tools_use_native_sandbox_and_nested_scope(self):
         from inner_harness.tools import WorkspaceFileTool
         executor = self.executor()

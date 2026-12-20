@@ -129,10 +129,20 @@ class WorkspaceFileTool:
                       'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100}},
                      []),
         'read_file': ('Read a UTF-8 text file by line range; returns its full-file SHA256 for editing. '
-                      'For binary, Office or large files use execute_python.',
+                      'For Office and PDF use read_document; for other binary or large files use execute_python.',
                       {'start_line': {'type': 'integer', 'minimum': 1},
                        'max_lines': {'type': 'integer', 'minimum': 1, 'maximum': 1000}},
                       []),
+        'read_document': ('Read text from DOCX paragraphs/tables, PPTX slides, XLSX rows or PDF pages. '
+                          'Units are 1-based. Follow nextUnit and nextChar for continuation; '
+                          'start_char is a zero-based character offset in start_unit. '
+                          'XLSX defaults to the first sheet, returns up to 100 columns and stored formulas. '
+                          'PDF extracts existing text only; no OCR.',
+                          {'start_unit': {'type': 'integer', 'minimum': 1, 'maximum': 1048576},
+                           'max_units': {'type': 'integer', 'minimum': 1, 'maximum': 100},
+                           'start_char': {'type': 'integer', 'minimum': 0, 'maximum': 268435456},
+                           'sheet': {'type': 'string', 'minLength': 1, 'maxLength': 31}},
+                          []),
         'search_files': ('Find literal, case-sensitive text in UTF-8 files under a directory or in one file.',
                          {'query': {'type': 'string', 'minLength': 1, 'maxLength': 256},
                           'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100}},

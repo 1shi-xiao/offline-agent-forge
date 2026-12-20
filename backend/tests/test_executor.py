@@ -77,6 +77,77 @@ class ExecutorTests(unittest.TestCase):
         self.assertFalse((self.workspace / 'new.txt').exists())
         self.assertTrue(result.get('error') or result.get('errorKind'))
 
+    def test_document_reader_rejects_malformed_and_unsupported_inputs(self):
+        from inner_harness.tools import WorkspaceFileTool
+        tool = WorkspaceFileTool('read_document', self.executor, self.workspace, 10, 32768)
+        (self.workspace / 'bad.docx').write_bytes(b'not a document')
+        (self.workspace / 'text.txt').write_bytes(b'text')
+        for path, expected in (('bad.docx', 'invalid_document'), ('text.txt', 'unsupported_document'),
+                               ('../outside.pdf', 'invalid_path')):
+            result = tool.execute({'path': path}, threading.Event())
+            self.assertEqual(result['error']['kind'], expected, result)
+        result = tool.execute({'path': 'bad.docx', 'sheet': 'Sheet1'}, threading.Event())
+        self.assertEqual(result['error']['kind'], 'invalid_arguments')
+
+    def test_document_reader_all_installed_office_formats_and_pagination(self):
+        import importlib.util
+        if not all(importlib.util.find_spec(name) for name in ('docx', 'openpyxl', 'pptx', 'reportlab', 'pypdf')):
+            self.skipTest('Full office capability pack is not installed')
+        from docx import Document
+        from openpyxl import Workbook
+        from pptx import Presentation
+        from reportlab.pdfgen import canvas
+        from inner_harness.tools import WorkspaceFileTool
+        tool = WorkspaceFileTool('read_document', self.executor, self.workspace, 20, 32768)
+        def read(path, **kwargs):
+            result = tool.execute(dict(kwargs, path=path), threading.Event())
+            self.assertNotIn('error', result, result)
+            self.assertIsNone(result.get('errorKind'), result)
+            return result['fileResult']
+        document = Document()
+        document.add_paragraph('中文标题')
+        table = document.add_table(rows=1, cols=2)
+        table.rows[0].cells[0].text = 'item'
+        table.rows[0].cells[1].text = 'value'
+        document.add_paragraph('中文' * 4000)
+        docpath = self.workspace / '报告.docx'
+        document.save(str(docpath))
+        before = docpath.read_bytes()
+        first = read(docpath.name, max_units=2)
+        self.assertEqual([unit['kind'] for unit in first['units']], ['paragraph', 'table'])
+        self.assertIn('item | value', first['units'][1]['text'])
+        self.assertEqual(first['nextUnit'], 3)
+        page = read(docpath.name, start_unit=3)
+        self.assertEqual(page['nextUnit'], 3)
+        unit = page['units'][0]
+        self.assertGreater(unit['nextChar'], 0)
+        following = read(docpath.name, start_unit=3, start_char=unit['nextChar'])['units'][0]
+        self.assertEqual(following['startChar'], len(unit['text']))
+        self.assertEqual(docpath.read_bytes(), before)
+        book = Workbook()
+        book.active.append(['one', 2, '=B1*2'])
+        sheet = book.create_sheet('数据')
+        sheet.append(['设备', 42])
+        book.save(str(self.workspace / 'data.xlsx'))
+        result = read('data.xlsx')
+        self.assertEqual(result['sheetNames'], ['Sheet', '数据'])
+        self.assertIn('=B1*2', result['units'][0]['text'])
+        result = read('data.xlsx', sheet='数据')
+        self.assertIn('设备 | 42', result['units'][0]['text'])
+        self.assertIsNone(result['nextUnit'])
+        deck = Presentation()
+        slide = deck.slides.add_slide(deck.slide_layouts[0])
+        slide.shapes.title.text = '汇报内容'
+        deck.save(str(self.workspace / 'slides.pptx'))
+        self.assertIn('汇报内容', read('slides.pptx')['units'][0]['text'])
+        pdf = canvas.Canvas(str(self.workspace / 'doc.pdf'))
+        pdf.drawString(30, 500, 'Page One')
+        pdf.showPage()
+        pdf.drawString(30, 500, 'Page Two')
+        pdf.save()
+        self.assertIn('Page Two', read('doc.pdf', start_unit=2, max_units=1)['units'][0]['text'])
+        self.assertEqual(read('doc.pdf', start_unit=3)['units'], [])
+
     def test_unicode_code_and_paths_execute_with_empty_path_and_no_secret(self):
         os.environ["INNER_TEST_MODEL_SECRET"] = "must-not-reach-tool"
         self.addCleanup(os.environ.pop,"INNER_TEST_MODEL_SECRET",None)

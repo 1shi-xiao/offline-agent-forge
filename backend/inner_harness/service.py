@@ -114,7 +114,7 @@ class AgentService:
             reader = copy.copy(self.executor)
             reader.sandbox_mode = 'read-only'
             read_args = (reader,) + args[1:]
-            tools.extend(WorkspaceFileTool(name, *read_args) for name in ('list_dir','read_file','search_files'))
+            tools.extend(WorkspaceFileTool(name, *read_args) for name in ('list_dir','read_file','search_files','read_document'))
             return tools
         tools.append(PythonTool(*args))
         tools.extend(WorkspaceFileTool(name, *args) for name in WorkspaceFileTool.definitions)
