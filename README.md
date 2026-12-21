@@ -2,9 +2,9 @@
 
 面向内网、每个人电脑独立运行的 Agent 打包工具。仓库名为 `offline-agent-forge`；现有程序和包名暂沿用 Inner Harness，便于兼容已部署版本。为明确的目标系统和办公场景，组合 Agent 核心、执行运行时与冻结依赖，生成可搬入内网的软件包。
 
-阶段性版本：**v0.1.0-alpha.1（源码预览）**。见[发布说明](docs/RELEASE-v0.1.0-alpha.1.md)。LibreOffice 暂未集成。
+当前版本：**v0.1.0-alpha.2（Windows 预览版）**。LibreOffice 暂未集成。
 
-**本次仅发布源码，不含安装包或便携包；源码 ZIP 不能直接安装。**
+在 [GitHub Releases](https://github.com/1shi-xiao/offline-agent-forge/releases/tag/v0.1.0-alpha.2) 下载 Win7 SP1 x64 完整办公 EXE 安装包或 ZIP 便携包及 SHA256 校验值。安装或使用前请阅读并接受 [Windows 分发条款](portable/LICENSE-WINDOWS.txt)。
 
 ## 打包工具台
 
@@ -43,4 +43,4 @@
 
 导出明确的源码候选包：`python -I -B builder/export.py <输出.zip>`。它只读取 `builder/public-source.json` 中逐文件列出的内容，并生成源码哈希清单；不会扫描实验目录或自动加入新文件。成品包与构建素材单独管理，不把整个 `artifacts/` 放进源码。
 
-项目仍处于实验原型阶段。自有源码采用 [MIT 许可证](LICENSE)，第三方原有许可仍然适用；导出文件不等于已对外发布，也不表示再分发审查完成。
+项目仍处于实验原型阶段。自有源码采用 [MIT 许可证](LICENSE)，第三方原有许可仍然适用；Windows 成品的 UCRT 分发依据及原始第三方许可见[第三方声明](docs/THIRD_PARTY_NOTICES.md)。

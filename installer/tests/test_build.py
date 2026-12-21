@@ -197,6 +197,8 @@ class BuildSafetyTests(unittest.TestCase):
             section = script.split('Section "Inner Harness" Install', 1)[1].split('SectionEnd', 1)[0]
             marker_write = section.index('FileOpen $0 "$INSTDIR\\data\\installed-product.ini.prepare" w')
             first_payload_file = section.index('  File "/oname=desktop.py"')
+            self.assertIn('!insertmacro MUI_PAGE_LICENSE', script)
+            self.assertIn('LICENSE-WINDOWS.txt', script)
             self.assertLess(marker_write, first_payload_file,
                             'A failed extraction must retain ownership for installation retry')
 

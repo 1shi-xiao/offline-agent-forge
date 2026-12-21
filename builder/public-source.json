@@ -151,6 +151,7 @@
       "native/sandbox/README.md",
       "packs/office-common/README.md",
       "packs/office-common/manifest.schema.md",
+      "portable/LICENSE-WINDOWS.txt",
       "portable/README.zh.md",
       "tests/README.md",
       "启动离线包构建台.cmd"

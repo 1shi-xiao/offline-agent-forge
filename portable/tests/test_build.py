@@ -91,6 +91,8 @@ class PackageTests(unittest.TestCase):
         with zipfile.ZipFile(str(output)) as archive:
             prefix = self.build.PACKAGE_ROOT + '/'
             self.assertIn(prefix + 'backend/inner_harness/model.py', archive.namelist())
+            self.assertEqual(archive.read(prefix + 'LICENSE-WINDOWS.txt'),
+                             (self.source / 'LICENSE-WINDOWS.txt').read_bytes())
             self.assertEqual(archive.read(prefix + 'runtime-python/python.exe'), b'frozen interpreter bytes')
 
     def test_deterministic_and_excludes_all_non_allowlisted_workspace_files(self):

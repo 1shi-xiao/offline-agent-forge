@@ -19,7 +19,7 @@ _portable_spec = importlib.util.spec_from_file_location('installer_portable_buil
 portable_builder = importlib.util.module_from_spec(_portable_spec)
 _portable_spec.loader.exec_module(portable_builder)
 MAINTENANCE_FILES = ('data/installed-product.ini', 'data/Uninstall.exe', 'data/install-error.txt')
-ROOT_FILES = {'README.md', '.gitignore', 'chat.cmd', 'configure.cmd', 'start.cmd',
+ROOT_FILES = {'README.md', 'LICENSE-WINDOWS.txt', '.gitignore', 'chat.cmd', 'configure.cmd', 'start.cmd',
               'self-test.cmd', 'verify.cmd', 'run-backend.cmd', 'run-demo-word.cmd',
               'run-tests.cmd', 'independent-backend-manifest.json', verify.MANIFEST_NAME}
 FORBIDDEN_PARTS = {'data', '.private', '.git', '.env', 'sessions', 'profiles', 'profile',
@@ -197,7 +197,7 @@ def render_script(payload, staging, output, materials_root=None):
     removes = ['  RMDir "$INSTDIR\\' + nsis_literal(name) + '"' for name in directories]
     template = Path(__file__).with_name('installer.nsi.in').read_text(encoding='utf-8')
     substitutions = {'OUTPUT': _absolute_nsis(output),
-                     'LICENSE': _absolute_nsis(Path(__file__).with_name('LICENSE.txt')),
+                     'LICENSE': _absolute_nsis(ROOT / 'portable/LICENSE-WINDOWS.txt'),
                      'INSTALL_FILES': '\n'.join(installs), 'DELETE_FILES': '\n'.join(deletes),
                      'REMOVE_DIRS': '\n'.join(removes)}
     return re.sub(r'@(OUTPUT|LICENSE|INSTALL_FILES|DELETE_FILES|REMOVE_DIRS)@',

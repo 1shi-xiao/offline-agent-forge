@@ -1,13 +1,17 @@
 Inner Harness local offline workstation prototype
 
-This installer is a local delivery prototype, without a publisher signature.
+This installer is an unsigned public preview of Offline Agent Forge.
 It installs for the current user and preserves application configuration,
 conversation history and results in LOCALAPPDATA\InnerHarness\data.
 
 Bundled CPython, Python packages, UCRT and backend files retain their original
 license and notice files within the installed payload. This notice does not
-replace their terms or grant additional redistribution rights. UCRT public
-redistribution review remains pending; this build is for local delivery only.
+replace their terms or grant additional redistribution rights. The complete
+Windows distribution terms, including the MIT, Microsoft Windows SDK and
+NSIS licenses, are in portable/LICENSE-WINDOWS.txt in the source tree and
+LICENSE-WINDOWS.txt in the delivered package. The installer displays those
+terms for acceptance. For unattended installation, acceptance is required
+before invoking the installer.
 
 The legacy CPython 3.7 runtime is end of life. Windows 7 SP1 x64 compatibility
 must be validated on the exact workstation; Office rendering is unverified.

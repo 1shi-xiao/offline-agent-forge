@@ -48,6 +48,8 @@ python installer/build.py --portable artifacts/InnerHarness-offline-current.zip 
 卸载器副本放到实验目录，使用 `/S _?=<安装目录>\data` 绕过自动自复制；
 这是实验检查方式，日常卸载仍通过注册卸载项或原始卸载器运行。
 
+交互安装向导会显示包内 `LICENSE-WINDOWS.txt` 对应的完整分发条款。静默安装前应确认已接受这些条款。
+
 安装、升级和卸载使用与桌面启动器同一个文件
 `%LOCALAPPDATA%\InnerHarness\.installation.lock`，通过 CreateFileW
 读写、零共享、OPEN_ALWAYS 持有句柄直到文件变更结束。请先在工作台中
