@@ -39,13 +39,17 @@ def error_result(kind, message):
 
 class AgentLoop:
     def __init__(self, journal, model, tools=(), retries=1, retry_delay=0.2, system_prompt="", stream=False,
-                 context_window=32768, max_output_tokens=4096, calibration_store=None):
+                 context_window=32768, max_output_tokens=4096, calibration_store=None,
+                 lazy_tool_schemas=True):
         if not isinstance(retries, int) or isinstance(retries, bool) or not 0 <= retries <= 5:
             raise ValueError("Invalid model retry count")
         self.journal = journal
         self.model = model
         self.calibration_store = calibration_store
         self.tools = {tool.name: tool for tool in tools}
+        self.lazy_tool_schemas = lazy_tool_schemas
+        self._loaded_tools = set()
+        self._offered_tools = set()
         self.retries = retries
         self.retry_delay = retry_delay
         self.system_prompt = system_prompt
@@ -67,7 +71,7 @@ class AgentLoop:
                 if (data.get('contextWindow') == context_window
                         and data.get('inputBudget') == self._context_snapshot['inputBudget']):
                     for key in ('estimatedInputTokens', 'compacted', 'compressedToolResults', 'compactedToolBatches',
-                                'rawEstimatedInputTokens', 'calibrationFactor', 'calibrationSamples', 'breakdown'):
+                                'rawEstimatedInputTokens', 'calibrationFactor', 'calibrationSamples', 'breakdown', 'toolSchemas'):
                         if key in data:
                             self._context_snapshot[key] = copy.deepcopy(data[key])
                 else:
@@ -100,6 +104,52 @@ class AgentLoop:
         with self._context_lock:
             self._context_snapshot = copy.deepcopy(status)
         self.journal.append('context.status', dict(status, turnId=turn_id, requestId=request_id))
+
+    def _tool_directory(self):
+        if not self.lazy_tool_schemas:
+            return {}
+        return {name: tool.lazy_description for name, tool in self.tools.items()
+                if getattr(tool, 'lazy_description', None)}
+
+    def _tool_schemas(self):
+        directory = self._tool_directory()
+        schemas = [tool.schema() for name, tool in self.tools.items()
+                   if name not in directory or name in self._loaded_tools]
+        if directory:
+            pending = [name + ': ' + description for name, description in directory.items()
+                       if name not in self._loaded_tools]
+            description = ('Retrieve the full schema of a registered tool by exact name. Deferred tools become '
+                           'callable on the next model request; do not call them in the same response as this lookup. '
+                           'Use an empty object to list deferred tools.')
+            if pending:
+                description += '\nAvailable on demand:\n' + '\n'.join(pending)
+            schemas.append({'type': 'function', 'function': {
+                'name': 'get_tool_help', 'description': description,
+                'parameters': {'type': 'object', 'properties': {'name': {'type': 'string'}},
+                               'additionalProperties': False}}})
+        return schemas
+
+    def _tool_schema_status(self, schemas):
+        offered = {schema['function']['name'] for schema in schemas}
+        loaded = len(offered.intersection(self.tools))
+        return {'enabled': self.lazy_tool_schemas, 'loaded': loaded,
+                'deferred': len(self.tools) - loaded, 'total': len(self.tools)}
+
+    def _tool_help(self, args, cancel):
+        if set(args) - {'name'} or ('name' in args and not isinstance(args['name'], str)):
+            return error_result('invalid_arguments', 'Provide an exact tool name or an empty object')
+        if 'name' not in args:
+            return {'tools': [{'name': name, 'description': description,
+                               'loaded': name in self._loaded_tools}
+                              for name, description in self._tool_directory().items()]}
+        name = args['name']
+        if name not in self.tools:
+            return error_result('unknown_tool', 'Requested capability is not installed')
+        schema = self.tools[name].schema()
+        if cancel.is_set():
+            return error_result('cancelled_before_dispatch', 'Tool lookup cancelled')
+        self._loaded_tools.add(name)
+        return {'schema': schema, 'availableNextRequest': True}
 
     def _recover(self):
         events = self.journal.events()
@@ -245,7 +295,8 @@ class AgentLoop:
             if cancel.is_set():
                 raise ModelError("model_cancelled", "Model request cancelled")
             request_id = uuid.uuid4().hex
-            schemas = [tool.schema() for tool in self.tools.values()]
+            schemas = self._tool_schemas()
+            schema_status = self._tool_schema_status(schemas)
             try:
                 events = self.journal.events()
                 route, ratios, calibration = self._calibration(events)
@@ -265,8 +316,10 @@ class AgentLoop:
             except ModelError as error:
                 if hasattr(error, 'context_status'):
                     error.context_status['calibrationSamples'] = len(ratios)
+                    error.context_status['toolSchemas'] = schema_status
                     self._record_context(error.context_status, turn_id, request_id)
                 raise
+            status['toolSchemas'] = schema_status
             self._record_context(status, turn_id, request_id)
             if compacted:
                 self.journal.append('context.compacted', dict(compacted, turnId=turn_id, requestId=request_id))
@@ -314,6 +367,7 @@ class AgentLoop:
                 self.journal.append('model.usage', usage)
                 with self._context_lock:
                     self._context_snapshot['usage'] = copy.deepcopy(usage)
+                self._offered_tools = {schema['function']['name'] for schema in schemas}
                 return result
             except ModelError as error:
                 if (error.kind == 'provider_context_limit' and retry_budget is None
@@ -337,6 +391,8 @@ class AgentLoop:
         state, failure, calls_count, step, stop = "failed", None, 0, 0, None
         reminder = RepeatReminder()
         seen_ids = set()
+        self._loaded_tools.clear()
+        self._offered_tools.clear()
         pending = []
         assistant_seq = None
         try:
@@ -354,11 +410,12 @@ class AgentLoop:
                 count = self._compact_history(events, turn_id, cancel, calibration, manual=True)
                 if cancel.is_set():
                     raise ModelError('model_cancelled', 'Compaction cancelled')
-                schemas = [tool.schema() for tool in self.tools.values()]
+                schemas = self._tool_schemas()
                 _, status, compacted = project_context(self.journal.events(), turn_id, self.system_prompt,
                                                         schemas, self.context_window, self.max_output_tokens,
                                                         calibration=calibration)
                 status['calibrationSamples'] = len(self._calibration(self.journal.events())[1])
+                status['toolSchemas'] = self._tool_schema_status(schemas)
                 self._record_context(status, turn_id, uuid.uuid4().hex)
                 state = "completed"
                 detail = ('已保存 %d 个历史回合的语义摘要，原始记录完整保留。' % count if count
@@ -430,7 +487,9 @@ class AgentLoop:
                     function, call_id = call["function"], call["id"]
                     if cancel.is_set():
                         result = error_result("cancelled_before_dispatch", "Call cancelled before dispatch")
-                    elif function["name"] not in self.tools:
+                    elif function['name'] not in self._offered_tools and function['name'] in self.tools:
+                        result = error_result('tool_not_loaded', 'Call get_tool_help with this tool name, then invoke it on the next model request')
+                    elif function['name'] not in self._offered_tools:
                         result = error_result("unknown_tool", "Requested capability is not installed")
                     else:
                         try:
@@ -443,7 +502,10 @@ class AgentLoop:
                         else:
                             self.journal.append("tool.started", {"turnId": turn_id, "assistantSeq": assistant_seq, "callId": call_id, "name": function["name"]})
                             try:
-                                result = self.tools[function["name"]].execute(args, cancel)
+                                if function['name'] == 'get_tool_help':
+                                    result = self._tool_help(args, cancel)
+                                else:
+                                    result = self.tools[function['name']].execute(args, cancel)
                                 # Validate serializability before accepting the result as durable.
                                 json.dumps(result, ensure_ascii=False, allow_nan=False)
                             except Exception:

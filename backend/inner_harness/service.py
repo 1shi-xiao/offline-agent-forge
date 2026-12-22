@@ -22,6 +22,8 @@ from .task_catalog import TaskCatalog, check_storage_path, utc_now, validate_met
 class AgentService:
     def __init__(self, config, storage_root, model=None, executor=None):
         self.config = dict(config)
+        if not isinstance(self.config.get('lazy_tool_schemas', True), bool):
+            raise BackendError('invalid_configuration', 'lazy_tool_schemas must be a boolean')
         storage_path = Path(storage_root).absolute()
         check_storage_path(storage_path)
         self.root = storage_path.resolve()
@@ -168,7 +170,8 @@ class AgentService:
                              context_window=self.config.get('context_window', 32768),
                              max_output_tokens=self.config.get('max_output_tokens', 4096),
                              stream=self.config.get('stream', False),
-                             calibration_store=self._calibration_store)
+                             calibration_store=self._calibration_store,
+                             lazy_tool_schemas=self.config.get('lazy_tool_schemas', True))
             end = [e for e in journal.events() if e["type"] == "turn.end"]
             state = end[-1]["data"]["state"] if end else "idle"
             item = {"loop":loop,"journal":journal,"workspace":workspace,"state":state,
@@ -341,6 +344,7 @@ class AgentService:
                 loop = item['loop']
                 loop.model = self.model
                 loop.stream = self.config.get('stream', False)
+                loop.lazy_tool_schemas = self.config.get('lazy_tool_schemas', True)
                 loop.configure_context(self.config.get('context_window', 32768),
                                        self.config.get('max_output_tokens', 4096))
                 loop.tools = {tool.name: tool for tool in self._task_tools(

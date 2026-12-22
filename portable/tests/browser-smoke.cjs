@@ -161,7 +161,7 @@ firstRun.elements['setup-allow-code'].checked = false;
 firstRun.elements['setup-form'].fire('submit');
 const setupRequest = firstRun.api('/v1/setup');
 assert.equal(setupRequest.headers.Authorization,'Bearer fixture-token');
-assert.deepEqual(JSON.parse(setupRequest.body),{base_url:'http://intranet.local/v1',model_id:'exact-model-id',api_key:'secret-api-key',allow_code_execution:false,allow_shell_execution:false,stream:true,clear_api_key:false,context_window:32768,max_output_tokens:4096});
+assert.deepEqual(JSON.parse(setupRequest.body),{base_url:'http://intranet.local/v1',model_id:'exact-model-id',api_key:'secret-api-key',allow_code_execution:false,allow_shell_execution:false,lazy_tool_schemas:true,stream:true,clear_api_key:false,context_window:32768,max_output_tokens:4096});
 assert.equal(firstRun.elements['setup-submit'].disabled,true, 'Setup is serialized');
 assert.equal(firstRun.elements['setup-key'].value,'', 'Model API key field cleared after request');
 assert(!firstRun.text(firstRun.elements['setup-panel']).includes('secret-api-key'), 'API key never echoed');
@@ -277,12 +277,15 @@ assert.equal(settingsUI.elements['setup-model'].value,'old-model');
 assert.equal(settingsUI.elements['setup-key'].value,'');
 settingsUI.elements['setup-model'].value='new-model';
 settingsUI.elements['setup-allow-shell'].checked=true;
+assert.equal(settingsUI.elements['setup-lazy-tools'].checked,true);
+settingsUI.elements['setup-lazy-tools'].checked=false;
 settingsUI.elements['setup-form'].fire('submit');
 const updateSettings = settingsUI.api('/v1/settings');
 assert.equal(JSON.parse(updateSettings.body).api_key,'', 'Blank keeps saved key on server');
 assert.equal(JSON.parse(updateSettings.body).allow_shell_execution,true, 'Separate Shell consent reaches backend');
+assert.equal(JSON.parse(updateSettings.body).lazy_tool_schemas,false);
 updateSettings.respond({configured:true});
-settingsUI.api('/v1/app').respond({configured:true,model:{id:'new-model',base_url:'http://old.intra/v1',hasKey:true,stream:true},allowCode:true,allowShell:true,runtime:{},sessions:[],defaultWorkspace:'D:\\项目甲',defaultWorkspaceReady:true});
+settingsUI.api('/v1/app').respond({configured:true,model:{id:'new-model',base_url:'http://old.intra/v1',hasKey:true,stream:true,lazy_tool_schemas:false},allowCode:true,allowShell:true,runtime:{},sessions:[],defaultWorkspace:'D:\\项目甲',defaultWorkspaceReady:true});
 assert.equal(settingsUI.elements['model-id'].textContent,'new-model');
 settingsUI.elements['workspace-pick'].click();
 settingsUI.api('/v1/workspace/pick').respond({cancelled:false,workspace:'D:\\项目乙'});
@@ -313,12 +316,13 @@ const contextId = '9'.repeat(32);
 contextUI.api('/v1/app').respond({configured:true,model:{id:'fixture',base_url:'http://model/v1',stream:true,context_window:16384,max_output_tokens:2048},
   allowCode:false,runtime:{},sessions:[{sessionId:contextId}],defaultWorkspace:'D:\\work',defaultWorkspaceReady:true});
 contextUI.api('/events?after=0').respond({events:[
-  {seq:1,type:'context.status',data:{contextWindow:16384,inputBudget:13516,estimatedInputTokens:1100,source:'estimate',compacted:false}},
+  {seq:1,type:'context.status',data:{contextWindow:16384,inputBudget:13516,estimatedInputTokens:1100,source:'estimate',compacted:false,toolSchemas:{enabled:true,loaded:7,deferred:8,total:15}}},
   {seq:2,type:'model.usage',data:{requestId:'usage-1',promptTokens:100,completionTokens:20,totalTokens:120,source:'provider'}},
   {seq:3,type:'context.compacted',data:{removedMessages:12,retainedTurns:1,summaryTruncated:false,detailsMayBeLost:true,originalJournalPreserved:true}}
 ]});
 contextUI.api('/v1/sessions/'+contextId).respond({state:'idle',busy:false,artifacts:[],workspace:'D:\\work',workspaceSelected:true,workspaceReady:true});
 assert(contextUI.text(contextUI.elements['context-budget']).includes('16384'));
+assert(contextUI.text(contextUI.elements['context-budget']).includes('工具 7/15 已加载'));
 assert(contextUI.text(contextUI.elements['token-usage']).includes('120'));
 assert(contextUI.text(contextUI.elements.timeline).includes('上下文已压缩'));
 contextUI.elements['model-settings'].click();

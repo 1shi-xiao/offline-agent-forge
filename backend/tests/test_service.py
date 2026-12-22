@@ -177,6 +177,8 @@ class ServiceTests(unittest.TestCase):
         self.assertTrue({'list_dir','read_file','search_files','read_document','recall_memory','read_note','skill','update_plan'} <= set(readonly))
         self.assertTrue({'execute_python','write_file','edit_file','save_memory','save_note','forget_memory',
                          ShellTool.name}.isdisjoint(readonly))
+        directory = service._load(first)['loop']._tool_directory()
+        self.assertEqual(set(directory), {'skill','read_document','recall_memory','query_notes','read_note'})
         self.assertEqual(readonly['read_file'].executor.sandbox_mode, 'read-only')
         self.assertIn('execute_python',service._load(second)['loop'].tools)
         self.assertEqual(service._load(second)['loop'].tools['execute_python'].executor.sandbox_mode, 'workspace-write')

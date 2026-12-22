@@ -66,10 +66,25 @@ class ContextSettingsTests(unittest.TestCase):
         old = json.loads(path.read_text(encoding='utf-8'))
         old.pop('context_window', None)
         old.pop('max_output_tokens', None)
+        old.pop('lazy_tool_schemas', None)
         path.write_text(json.dumps(old), encoding='utf-8')
         settings, key = app.load_settings(self.data)
         self.assertEqual((settings['context_window'], settings['max_output_tokens']), (32768, 4096))
+        self.assertIs(settings['lazy_tool_schemas'], True)
         self.assertEqual(key, 'synthetic-key')
+
+    def test_lazy_schema_setting_is_persisted_and_reconfigures_existing_sessions(self):
+        self.assertEqual(self.request('POST', '/v1/settings', self.settings)[0], 200)
+        sid = self.host.create_session(workspace=str(self.data))['sessionId']
+        loop = self.host._service._sessions[sid]['loop']
+        self.assertTrue(loop.lazy_tool_schemas)
+        changed = dict(self.settings, lazy_tool_schemas=False)
+        self.assertEqual(self.request('POST', '/v1/settings', changed)[0], 200)
+        self.assertIs(app.load_settings(self.data)[0]['lazy_tool_schemas'], False)
+        self.assertIs(self.request('GET', '/v1/app')[1]['model']['lazy_tool_schemas'], False)
+        self.assertFalse(loop.lazy_tool_schemas)
+        self.assertEqual(self.request('POST', '/v1/settings', dict(changed, lazy_tool_schemas='false'))[0], 400)
+        self.assertFalse(loop.lazy_tool_schemas)
 
     def test_desktop_has_no_step_tool_or_total_usage_budgets(self):
         self.assertEqual(self.request('POST','/v1/settings',self.settings)[0],200)

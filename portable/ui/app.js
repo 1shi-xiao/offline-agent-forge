@@ -465,7 +465,9 @@
     var input = typeof value.estimatedInputTokens === 'number' ? value.estimatedInputTokens : 0;
     var calibration = typeof value.calibrationFactor === 'number'
       ? ' · 校准系数 ' + value.calibrationFactor.toFixed(2) + '（' + (value.calibrationSamples || 0) + ' 次样本）' : '';
-    text('context-budget','窗口 ' + value.contextWindow + ' · 输入容量 ' + value.inputBudget + ' · 当前估算 ' + input + ' tokens' + calibration);
+    var schemas = value.toolSchemas;
+    var tools = schemas ? ' · 工具 ' + schemas.loaded + '/' + schemas.total + ' 已加载' : '';
+    text('context-budget','窗口 ' + value.contextWindow + ' · 输入容量 ' + value.inputBudget + ' · 当前估算 ' + input + ' tokens' + calibration + tools);
   }
   function renderUsage(value) {
     if (!value || typeof value.promptTokens !== 'number' || typeof value.completionTokens !== 'number' || typeof value.totalTokens !== 'number') { return; }
@@ -666,6 +668,7 @@
       show('auth-panel',false); show('setup-panel',needsSetup); show('workbench',!needsSetup);
       if (needsSetup) {
         text('setup-title','准备这台电脑的工作台'); el('setup-stream').checked = true;
+        el('setup-lazy-tools').checked = true;
         el('setup-context-window').value = '32768'; el('setup-max-output').value = '4096';
         ready = false; busy = false; pending = false;
         text('connection-status','已连接本机服务 · 请配置模型');
@@ -729,6 +732,7 @@
         saved = saved && actual.base_url === expectedSettings.base_url && actual.id === expectedSettings.model_id &&
           actual.stream === expectedSettings.stream && info.allowCode === expectedSettings.allow_code_execution &&
           (info.allowShell === true) === expectedSettings.allow_shell_execution &&
+          (actual.lazy_tool_schemas !== false) === expectedSettings.lazy_tool_schemas &&
           (actual.context_window || 32768) === expectedSettings.context_window && (actual.max_output_tokens || 4096) === expectedSettings.max_output_tokens;
       }
       if (saved) { finishSetup(); applyAppInfo(info); }
@@ -905,6 +909,7 @@
     el('setup-key').value = ''; el('setup-clear-key').checked = false;
     el('setup-stream').checked = model.stream !== false; el('setup-allow-code').checked = appInfo.allowCode === true;
     el('setup-allow-shell').checked = appInfo.allowShell === true;
+    el('setup-lazy-tools').checked = model.lazy_tool_schemas !== false;
     el('setup-context-window').value = String(model.context_window || 32768);
     el('setup-max-output').value = String(model.max_output_tokens || 4096);
     controls(); el('setup-url').focus();
@@ -925,8 +930,9 @@
     }
     var payload = {base_url:baseUrl,model_id:modelId,api_key:el('setup-key').value,allow_code_execution:el('setup-allow-code').checked === true,
       allow_shell_execution:el('setup-allow-shell').checked === true,
+      lazy_tool_schemas:el('setup-lazy-tools').checked === true,
       stream:el('setup-stream').checked === true,clear_api_key:el('setup-clear-key').checked === true,context_window:contextWindow,max_output_tokens:maxOutput};
-    expectedSettings = {base_url:baseUrl,model_id:modelId,stream:payload.stream,allow_code_execution:payload.allow_code_execution,allow_shell_execution:payload.allow_shell_execution,context_window:contextWindow,max_output_tokens:maxOutput};
+    expectedSettings = {base_url:baseUrl,model_id:modelId,stream:payload.stream,allow_code_execution:payload.allow_code_execution,allow_shell_execution:payload.allow_shell_execution,lazy_tool_schemas:payload.lazy_tool_schemas,context_window:contextWindow,max_output_tokens:maxOutput};
     generation += 1; var epoch = generation;
     setupPending = true; el('setup-submit').disabled = true; text('setup-submit','正在保存…'); show('setup-error',false);
     // Clear the visible password immediately; keep no model credential in page state.

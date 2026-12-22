@@ -38,7 +38,8 @@ def validate_settings(config):
     if (not isinstance(config, dict) or not isinstance(config.get('base_url'), str)
             or not isinstance(config.get('model_id'), str) or not config['model_id'].strip()
             or not isinstance(config.get('allow_code_execution'), bool)
-            or not isinstance(config.get('allow_shell_execution', False), bool)):
+            or not isinstance(config.get('allow_shell_execution', False), bool)
+            or not isinstance(config.get('lazy_tool_schemas', True), bool)):
         raise ValueError('Invalid settings')
     OpenAICompatibleModel(config['base_url'], config['model_id'])
     if config.get('timeout', 60) != 60:
@@ -46,6 +47,7 @@ def validate_settings(config):
     if not isinstance(config.get('stream', True), bool):
         raise ValueError('Invalid streaming choice')
     config.setdefault('stream', True)
+    config.setdefault('lazy_tool_schemas', True)
     from inner_harness.context import validate_context_limits
     window, output = validate_context_limits(config.get('context_window', 32768),
                                              config.get('max_output_tokens', 4096))
@@ -72,11 +74,13 @@ def atomic_private_write(path, text):
 
 
 def save_settings(data, base_url, model_id, key, allow_code, stream=True,
-                  context_window=32768, max_output_tokens=4096, allow_shell=False):
+                  context_window=32768, max_output_tokens=4096, allow_shell=False,
+                  lazy_tool_schemas=True):
     config = validate_settings({'schemaVersion': 2, 'base_url': base_url.strip(),
                                 'model_id': model_id.strip(), 'timeout': 60,
                                 'allow_code_execution': allow_code, 'allow_shell_execution': allow_shell, 'stream': stream,
-                                'context_window': context_window, 'max_output_tokens': max_output_tokens})
+                                'context_window': context_window, 'max_output_tokens': max_output_tokens,
+                                'lazy_tool_schemas': lazy_tool_schemas})
     if not isinstance(key, str) or '\n' in key or '\r' in key or len(key.encode('utf-8')) > 4096:
         raise ValueError('Invalid credential')
     data = Path(data)
@@ -283,6 +287,7 @@ class AppHandler(_Handler):
                                           'id': settings['model_id'], 'stream': settings.get('stream', True),
                                           'context_window': settings.get('context_window', 32768),
                                           'max_output_tokens': settings.get('max_output_tokens', 4096),
+                                          'lazy_tool_schemas': settings.get('lazy_tool_schemas', True),
                                           'hasKey': getattr(self.server.service, 'has_key', False)},
                                  'runtime': self.server.service.runtime,
                                  'office': office_capabilities(),
@@ -335,6 +340,7 @@ def service_from_settings(settings, key, data, runtime):
     office = office_capabilities()
     config = {'allow_code_execution': settings['allow_code_execution'], 'stream': settings.get('stream', True),
               'allow_shell_execution': settings.get('allow_shell_execution', False),
+              'lazy_tool_schemas': settings.get('lazy_tool_schemas', True),
               'sandbox_mode': 'workspace-write',
               'context_window': settings.get('context_window', 32768),
               'max_output_tokens': settings.get('max_output_tokens', 4096),
@@ -442,12 +448,13 @@ class FirstRunHost:
             if self.configured and not update:
                 raise BackendError('already_configured', 'Stop the application and use configure.cmd to change settings', 409)
             try:
-                if not isinstance(payload, dict) or set(payload) - {'base_url','model_id','api_key','allow_code_execution','allow_shell_execution','stream','clear_api_key','context_window','max_output_tokens'}:
+                if not isinstance(payload, dict) or set(payload) - {'base_url','model_id','api_key','allow_code_execution','allow_shell_execution','stream','clear_api_key','context_window','max_output_tokens','lazy_tool_schemas'}:
                     raise ValueError()
                 settings = validate_settings({'schemaVersion':1, 'base_url':payload['base_url'],
                                                'model_id':payload['model_id'], 'timeout':60,
                                                'allow_code_execution':payload['allow_code_execution'],
                                                'allow_shell_execution':payload.get('allow_shell_execution', self.settings.get('allow_shell_execution', False)),
+                                               'lazy_tool_schemas':payload.get('lazy_tool_schemas', self.settings.get('lazy_tool_schemas', True)),
                                                'stream': payload.get('stream', True),
                                                'context_window': payload.get('context_window', 32768),
                                                'max_output_tokens': payload.get('max_output_tokens', 4096)})
@@ -469,7 +476,8 @@ class FirstRunHost:
                 save_settings(self.data, settings['base_url'], settings['model_id'], key,
                               settings['allow_code_execution'], settings['stream'],
                               settings['context_window'], settings['max_output_tokens'],
-                              allow_shell=settings['allow_shell_execution'])
+                              allow_shell=settings['allow_shell_execution'],
+                              lazy_tool_schemas=settings['lazy_tool_schemas'])
             try:
                 if self.configured:
                     self._service.reconfigure(new_service, persist)

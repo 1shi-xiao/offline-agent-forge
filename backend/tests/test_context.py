@@ -363,7 +363,8 @@ class ContextTests(unittest.TestCase):
         class Tool:
             name = 'huge'
             def schema(self):
-                return {'description': 'x' * 2000}
+                return {'type': 'function', 'function': {'name': self.name,
+                        'description': 'x' * 2000, 'parameters': {'type': 'object'}}}
         model = Model([])
         loop = AgentLoop(self.journal, model, [Tool()], context_window=1024, max_output_tokens=128)
         self.assertEqual(loop.run('tiny', threading.Event())['error']['kind'], 'context_limit')

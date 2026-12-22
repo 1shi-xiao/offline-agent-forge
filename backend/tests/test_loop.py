@@ -15,9 +15,11 @@ class ScriptModel:
     def __init__(self, replies):
         self.replies = list(replies)
         self.requests = []
+        self.schemas = []
 
     def complete(self, messages, tools, cancel):
         self.requests.append(copy.deepcopy(messages))
+        self.schemas.append(copy.deepcopy(tools))
         value = self.replies.pop(0)
         if isinstance(value, Exception):
             raise value
@@ -152,6 +154,55 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(loop.run("开始", threading.Event())["state"], "completed")
         self.assertEqual(tool.calls, [])
         self.assertEqual(json.loads(model.requests[1][-1]["content"])["error"]["kind"], "unknown_tool")
+
+    def test_deferred_schema_is_discoverable_and_callable_only_after_next_request(self):
+        tool = EchoTool()
+        tool.name = 'read_document'
+        tool.lazy_description = 'Read office documents.'
+        core = EchoTool()
+        premature = call_reply('premature', name=tool.name)
+        help_reply = call_reply('help', '{"name":"read_document"}', 'get_tool_help')
+        help_reply['tool_calls'].append(call_reply('same-batch', name=tool.name)['tool_calls'][0])
+        model = ScriptModel([premature, help_reply, call_reply('loaded', name=tool.name),
+                             {'role': 'assistant', 'content': 'done'},
+                             {'role': 'assistant', 'content': 'next turn'}])
+        loop = AgentLoop(self.journal, model, [core, tool])
+        self.assertEqual(loop.run('Read my document', threading.Event())['state'], 'completed')
+        self.assertEqual(tool.calls, [{'value': '中文'}])
+        self.assertEqual(core.calls, [])
+        names = lambda index: {schema['function']['name'] for schema in model.schemas[index]}
+        self.assertEqual(names(0), {'echo', 'get_tool_help'})
+        self.assertIn('read_document: Read office documents.', model.schemas[0][-1]['function']['description'])
+        self.assertEqual(names(1), names(0))
+        self.assertEqual(names(2), names(0) | {'read_document'})
+        self.assertEqual(names(3), names(2))
+        results = {m['tool_call_id']: json.loads(m['content']) for m in self.journal.messages()
+                   if m['role'] == 'tool'}
+        self.assertEqual(results['premature']['error']['kind'], 'tool_not_loaded')
+        self.assertEqual(results['same-batch']['error']['kind'], 'tool_not_loaded')
+        self.assertEqual(results['help']['schema'], tool.schema())
+        self.assertEqual(loop.context_status()['toolSchemas'],
+                         {'enabled': True, 'loaded': 2, 'deferred': 0, 'total': 2})
+        self.assertEqual(loop.run('New task', threading.Event())['state'], 'completed')
+        self.assertEqual(names(4), names(0))
+
+    def test_directory_exposes_only_registered_tools_and_can_be_disabled(self):
+        tool = EchoTool()
+        tool.name = 'read_document'
+        tool.lazy_description = 'Read office documents.'
+        loop, model, _ = self.loop([call_reply('list', '{}', 'get_tool_help'),
+                                    call_reply('invalid', '{"name":"save_memory"}', 'get_tool_help'),
+                                    {'role': 'assistant', 'content': 'done'}], tool=tool)
+        self.assertEqual(loop.run('List capabilities', threading.Event())['state'], 'completed')
+        listed = json.loads(model.requests[1][-1]['content'])['tools']
+        self.assertEqual(listed, [{'name': 'read_document', 'description': 'Read office documents.', 'loaded': False}])
+        self.assertEqual(json.loads(model.requests[2][-1]['content'])['error']['kind'], 'unknown_tool')
+        self.assertEqual(tool.calls, [])
+        loop.lazy_tool_schemas = False
+        model.replies.extend([call_reply('direct', name=tool.name), {'role': 'assistant', 'content': 'done'}])
+        self.assertEqual(loop.run('Read directly', threading.Event())['state'], 'completed')
+        self.assertEqual(model.schemas[3], [tool.schema()])
+        self.assertEqual(tool.calls, [{'value': '中文'}])
 
     def test_sandbox_setup_failure_stops_without_model_retry_or_remaining_tools(self):
         tool = EchoTool()
